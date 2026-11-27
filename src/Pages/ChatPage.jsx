@@ -3,7 +3,7 @@ import {
   Send, Paperclip, Search, MoreVertical, ArrowLeft, Users,
   MessageSquare, X, Check, CheckCheck, Loader2,
   RefreshCw, UserPlus, Info, Crown, FileText, Image, Film,
-  Music, Archive, File, Download, XCircle, Trash2,
+  Music, Archive, File, Download, XCircle, Trash2, Reply,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -56,6 +56,15 @@ function getFileIcon(filename = '') {
 function isImageFile(filename = '', url = '') {
   const source = filename || url || '';
   return /\.(jpg|jpeg|png|gif|webp|bmp|svg)(\?.*)?$/i.test(source);
+}
+
+function getReplyPreviewText(msg) {
+  if (msg?.text?.trim()) return msg.text;
+  if (msg?.file) {
+    const filename = msg._optimisticFilename || msg.file.split('/').pop()?.split('?')[0] || 'Attachment';
+    return isImageFile(filename, msg.file) ? 'Photo' : filename;
+  }
+  return 'Message';
 }
 
 // ─── Color palette ───────────────────────────────────────────────────────────
@@ -184,6 +193,72 @@ const AttachmentPreview = ({ file, onRemove }) => {
         title="Remove attachment"
       >
         <XCircle size={16} />
+      </button>
+    </div>
+  );
+};
+
+// ─── Quoted reply preview (inside message bubble) ────────────────────────────
+
+const QuotedMessagePreview = ({ replyTo, isMe, currentUserId, onJump }) => {
+  if (!replyTo) return null;
+  const senderLabel = replyTo.sender?.id === currentUserId ? 'You' : (replyTo.sender?.username || 'Unknown');
+  const previewText = getReplyPreviewText(replyTo);
+  const showFileHint = Boolean(replyTo.file && !replyTo.text?.trim());
+
+  return (
+    <button
+      type="button"
+      onClick={() => onJump(replyTo.id)}
+      className={`w-full text-left mb-1.5 px-2.5 py-1.5 rounded-xl border-l-2 transition cursor-pointer
+        ${isMe
+          ? 'bg-black/15 hover:bg-black/25 border-white/80'
+          : 'bg-slate-100 hover:bg-slate-200/80 border-indigo-500'
+        }`}
+    >
+      <p className={`text-[11px] font-semibold truncate ${isMe ? 'text-indigo-100' : 'text-indigo-600'}`}>
+        {senderLabel}
+      </p>
+      <p className={`text-xs line-clamp-2 break-words flex items-center gap-1 ${isMe ? 'text-white/85' : 'text-slate-600'}`}>
+        {showFileHint && <Paperclip size={11} className="flex-shrink-0 opacity-80" />}
+        <span className="truncate">{previewText}</span>
+      </p>
+    </button>
+  );
+};
+
+// ─── Reply preview banner (above input) ──────────────────────────────────────
+
+const ReplyPreviewBanner = ({ replyingTo, currentUserId, onCancel }) => {
+  if (!replyingTo) return null;
+  const targetName = replyingTo.sender?.id === currentUserId ? 'yourself' : (replyingTo.sender?.username || 'Unknown');
+  const previewText = getReplyPreviewText(replyingTo);
+  const fileUrl = replyingTo.file || null;
+  const filename = replyingTo._optimisticFilename || (fileUrl ? fileUrl.split('/').pop()?.split('?')[0] : '');
+  const hasImage = Boolean(fileUrl && isImageFile(filename, fileUrl));
+
+  return (
+    <div className="flex items-center gap-2.5 px-3 py-2 bg-indigo-50/90 border border-indigo-100 border-l-4 border-l-indigo-500 rounded-xl mb-2">
+      <Reply size={15} className="text-indigo-500 flex-shrink-0" />
+      <div className="flex-1 min-w-0">
+        <p className="text-xs font-semibold text-indigo-700 truncate">Replying to {targetName}</p>
+        <p className="text-xs text-slate-600 truncate">{previewText}</p>
+      </div>
+      {hasImage && (
+        <img
+          src={fileUrl}
+          alt={filename || 'Attachment'}
+          className="w-8 h-8 rounded-lg object-cover flex-shrink-0 border border-indigo-200"
+        />
+      )}
+      <button
+        type="button"
+        onClick={onCancel}
+        aria-label="Cancel reply"
+        title="Cancel reply"
+        className="p-1 text-slate-400 hover:text-slate-600 transition flex-shrink-0"
+      >
+        <X size={15} />
       </button>
     </div>
   );
@@ -338,6 +413,12 @@ const ChatPage = () => {
   const [attachedFile, setAttachedFile] = useState(null);  // File object
   const fileInputRef = useRef(null);
 
+  // Reply state
+  const [replyingTo, setReplyingTo] = useState(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState(null);
+  const messageRefs = useRef({});
+  const highlightTimerRef = useRef(null);
+
   // Employee / modal state
   const [employees, setEmployees] = useState([]);
   const [empLoading, setEmpLoading] = useState(false);
@@ -455,18 +536,48 @@ const ChatPage = () => {
         credentials: 'include',
       });
       if (res.ok) {
-        // Optimistically remove from state
+        // Optimistically remove from state and clear stale reply references
         setMessages(prev => {
           const convMsgs = prev[selectedConv.id] || [];
-          return { ...prev, [selectedConv.id]: convMsgs.filter(m => m.id !== msgId) };
+          const next = convMsgs
+            .filter(m => m.id !== msgId)
+            .map(m => (m.reply_to?.id === msgId ? { ...m, reply_to: null } : m));
+          return { ...prev, [selectedConv.id]: next };
         });
+        setReplyingTo(curr => (curr?.id === msgId ? null : curr));
       }
     } catch (e) {
       console.error('Delete message failed', e);
     }
   };
 
+  const handleStartReply = useCallback((msg) => {
+    setReplyingTo(msg);
+    inputRef.current?.focus();
+  }, []);
+
+  const scrollToMessage = useCallback((targetId) => {
+    if (!targetId) return;
+    const el = messageRefs.current[targetId];
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    setHighlightedMsgId(targetId);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedMsgId(null);
+    }, 1600);
+  }, []);
+
   useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    setReplyingTo(null);
+    setHighlightedMsgId(null);
     if (!selectedConv) return;
     loadMessages(selectedConv.id);
     setShowGroupInfo(false);
@@ -529,6 +640,19 @@ const ChatPage = () => {
         const next = convMsgs.map(m => data.message_ids.includes(m.id) ? { ...m, read_by: [...(m.read_by || []), data.user_id] } : m);
         return { ...prev, [data.conversation_id]: next };
       });
+    },
+    (data) => { // onMessageDeleted
+      const targetConvId = data.conversation_id || selectedConv?.id;
+      if (targetConvId) {
+        setMessages(prev => {
+          const convMsgs = prev[targetConvId] || [];
+          const next = convMsgs
+            .filter(m => m.id !== data.message_id)
+            .map(m => (m.reply_to?.id === data.message_id ? { ...m, reply_to: null } : m));
+          return { ...prev, [targetConvId]: next };
+        });
+      }
+      setReplyingTo(curr => (curr?.id === data.message_id ? null : curr));
     }
   );
 
@@ -580,6 +704,8 @@ const ChatPage = () => {
     setInput('');
     const fileToSend = attachedFile;
     setAttachedFile(null);
+    const replyTarget = replyingTo;
+    setReplyingTo(null);
     setSending(true);
 
     const clientId = `opt-${Date.now()}`;
@@ -591,6 +717,16 @@ const ChatPage = () => {
       text: text || null,
       file: fileToSend ? URL.createObjectURL(fileToSend) : null,
       _optimisticFilename: fileToSend?.name,
+      reply_to: replyTarget
+        ? {
+            id: replyTarget.id,
+            sender: replyTarget.sender,
+            text: replyTarget.text,
+            file: replyTarget.file,
+            _optimisticFilename: replyTarget._optimisticFilename,
+            created_at: replyTarget.created_at,
+          }
+        : null,
       created_at: new Date().toISOString(),
       optimistic: true,
       delivered_to: [],
@@ -607,6 +743,7 @@ const ChatPage = () => {
       formData.append('client_id', clientId);
       if (text) formData.append('text', text);
       if (fileToSend) formData.append('file', fileToSend);
+      if (replyTarget?.id) formData.append('reply_to', replyTarget.id);
 
       const res = await fetch(`${API_BASE_URL}/send/`, {
         method: 'POST',
@@ -625,7 +762,7 @@ const ChatPage = () => {
       setMessages(prev => ({
         ...prev,
         [selectedConv.id]: (prev[selectedConv.id] || []).map(m => 
-          m.id === optimistic.id ? realMessage : m
+          (m.id === optimistic.id || (m.client_id && m.client_id === realMessage.client_id)) ? realMessage : m
         )
       }));
 
@@ -641,6 +778,7 @@ const ChatPage = () => {
       }));
       setInput(text);
       if (fileToSend) setAttachedFile(fileToSend);
+      if (replyTarget) setReplyingTo(replyTarget);
     } finally {
       setSending(false);
       inputRef.current?.focus();
@@ -648,13 +786,24 @@ const ChatPage = () => {
   };
 
   const handleKeyDown = (e) => {
+    if (e.key === 'Escape' && replyingTo) {
+      e.preventDefault();
+      setReplyingTo(null);
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); }
   };
 
   // ── Conversation actions ──
 
   const handleSelectConv = (conv) => { setSelectedConv(conv); setMobileView('chat'); };
-  const handleBackToSidebar = () => { setSelectedConv(null); setMobileView('sidebar'); setShowGroupInfo(false); };
+  const handleBackToSidebar = () => {
+    setSelectedConv(null);
+    setMobileView('sidebar');
+    setShowGroupInfo(false);
+    setReplyingTo(null);
+    setHighlightedMsgId(null);
+  };
 
   const handleCreateDirect = async () => {
     if (directSelected.length !== 1 || directSaving) return;
@@ -852,7 +1001,14 @@ const ChatPage = () => {
                       const filename = msg._optimisticFilename || (fileUrl ? fileUrl.split('/').pop()?.split('?')[0] : null);
 
                       return (
-                        <div key={msg.id}>
+                        <div
+                          key={msg.id}
+                          data-message-id={msg.id}
+                          ref={(el) => {
+                            if (el) messageRefs.current[msg.id] = el;
+                            else delete messageRefs.current[msg.id];
+                          }}
+                        >
                           {showDate && (
                             <div className="flex items-center gap-3 my-3">
                               <div className="flex-1 h-px bg-slate-200" />
@@ -866,26 +1022,46 @@ const ChatPage = () => {
                             {!isMe && <Avatar name={msg.sender?.username || ''} size="sm" />}
                             
                             {isMe && !msg.optimistic && (
-                              <button 
-                                onClick={() => handleDeleteMessage(msg.id)}
-                                className="opacity-0 group-hover:opacity-100 p-1.5 text-slate-400 hover:text-red-500 hover:bg-slate-100 rounded-full transition-all duration-200 mb-6"
-                                title="Delete Message"
-                              >
-                                <Trash2 size={15} />
-                              </button>
+                              <div className="flex items-center gap-0.5 mb-6 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartReply(msg)}
+                                  aria-label="Reply to message"
+                                  title="Reply"
+                                  className="p-1.5 text-slate-400 hover:text-indigo-500 hover:bg-slate-100 rounded-full transition-all duration-200"
+                                >
+                                  <Reply size={15} />
+                                </button>
+                                <button 
+                                  type="button"
+                                  onClick={() => handleDeleteMessage(msg.id)}
+                                  aria-label="Delete message"
+                                  className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-slate-100 rounded-full transition-all duration-200"
+                                  title="Delete Message"
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              </div>
                             )}
 
                             <div className="max-w-[80%] sm:max-w-[70%] md:max-w-[62%]">
                               {!isMe && isGroup && (
                                 <p className="text-xs font-semibold text-indigo-500 mb-1 pl-0.5">{msg.sender?.username}</p>
                               )}
-                              <div className={`px-3.5 py-2 text-sm leading-relaxed
+                              <div className={`px-3.5 py-2 text-sm leading-relaxed transition-shadow
                                 ${isMe
                                   ? 'bg-gradient-to-br from-indigo-500 to-indigo-600 text-white rounded-2xl rounded-br-sm shadow-md shadow-indigo-200'
                                   : 'bg-white text-slate-800 rounded-2xl rounded-bl-sm shadow-sm'
                                 }
+                                ${highlightedMsgId === msg.id ? 'ring-2 ring-indigo-400 ring-offset-2' : ''}
                                 ${msg.optimistic ? 'opacity-70' : ''}`}>
-                                {msg.text && <p>{msg.text}</p>}
+                                <QuotedMessagePreview
+                                  replyTo={msg.reply_to}
+                                  isMe={isMe}
+                                  currentUserId={user?.id}
+                                  onJump={scrollToMessage}
+                                />
+                                {msg.text && <p className="whitespace-pre-wrap break-words">{msg.text}</p>}
                                 {fileUrl && (
                                   <FilePreview fileUrl={fileUrl} filename={filename} />
                                 )}
@@ -908,6 +1084,20 @@ const ChatPage = () => {
                                 })()}
                                 {isMe && msg.optimistic && <Check size={14} className="text-slate-300 opacity-60" />}
                               </div>
+
+                            {!isMe && !msg.optimistic && (
+                              <div className="flex items-center mb-6 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartReply(msg)}
+                                  aria-label="Reply to message"
+                                  title="Reply"
+                                  className="p-1.5 text-slate-400 hover:text-indigo-500 hover:bg-slate-100 rounded-full transition-all duration-200"
+                                >
+                                  <Reply size={15} />
+                                </button>
+                              </div>
+                            )}
                             </div>
                           </div>
                       );
@@ -935,6 +1125,15 @@ const ChatPage = () => {
 
               {/* Input bar */}
               <div className="px-4 md:px-5 pt-3 pb-4 bg-white border-t border-slate-100 flex-shrink-0">
+                {/* Reply preview strip */}
+                {replyingTo && (
+                  <ReplyPreviewBanner
+                    replyingTo={replyingTo}
+                    currentUserId={user?.id}
+                    onCancel={() => setReplyingTo(null)}
+                  />
+                )}
+
                 {/* Attachment preview strip */}
                 {attachedFile && (
                   <AttachmentPreview file={attachedFile} onRemove={handleRemoveAttachment} />
