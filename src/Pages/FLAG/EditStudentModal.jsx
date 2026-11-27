@@ -1,11 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { X, Save, Loader2, User, Phone, Mail, BookOpen, GraduationCap, School, Calendar, FileText } from 'lucide-react';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
+const getTodayISO = () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
 export default function EditStudentModal({ student, isOpen, onClose, onSuccess }) {
   const { accessToken, refreshAccessToken } = useAuth();
+  const endDateInputRef = useRef(null);
   const [saving, setSaving] = useState(false);
   const [loadingLookups, setLoadingLookups] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
@@ -25,7 +34,8 @@ export default function EditStudentModal({ student, isOpen, onClose, onSuccess }
     batch: '',
     grade_batch: '',
     status: 'active',
-    joined_date: ''
+    joined_date: '',
+    end_date: ''
   });
 
   // Fetch Lookups
@@ -75,7 +85,8 @@ export default function EditStudentModal({ student, isOpen, onClose, onSuccess }
         batch: student.batch || '',
         grade_batch: student.grade_batch_id || '',
         status: student.status || 'active',
-        joined_date: student.joined_date ? student.joined_date.split('T')[0] : ''
+        joined_date: student.joined_date ? student.joined_date.split('T')[0] : '',
+        end_date: student.end_date ? student.end_date.split('T')[0] : ''
       });
       setErrorMessage('');
     }
@@ -92,11 +103,22 @@ export default function EditStudentModal({ student, isOpen, onClose, onSuccess }
       updates.grade_batch = '';
     }
 
+    if (name === 'status' && value === 'exited') {
+      setErrorMessage('');
+      setTimeout(() => endDateInputRef.current?.focus(), 0);
+    }
+
     setFormData(prev => ({ ...prev, ...updates }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (formData.status === 'exited' && !formData.end_date) {
+      setErrorMessage('Please enter the actual end date when marking a student as exited.');
+      endDateInputRef.current?.focus();
+      return;
+    }
+
     setSaving(true);
     setErrorMessage('');
 
@@ -111,7 +133,8 @@ export default function EditStudentModal({ student, isOpen, onClose, onSuccess }
         batch: formData.batch ? Number(formData.batch) : null,
         grade_batch: formData.grade_batch ? Number(formData.grade_batch) : null,
         status: formData.status,
-        joined_date: formData.joined_date || undefined
+        joined_date: formData.joined_date || undefined,
+        end_date: formData.end_date || null
       };
 
       const res = await fetch(`${API_BASE_URL}/students/students/${student.id}/`, {
@@ -306,6 +329,56 @@ export default function EditStudentModal({ student, isOpen, onClose, onSuccess }
                     className="w-full border border-gray-300 rounded-xl px-3.5 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none bg-white transition"
                   />
                 </div>
+
+                {formData.status === 'exited' ? (
+                  <div className="md:col-span-2 bg-rose-50/70 border border-rose-200 rounded-2xl p-4">
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label htmlFor="edit-student-end-date" className="block text-xs font-bold text-rose-800">
+                        Actual End Date *
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setFormData(prev => ({ ...prev, end_date: getTodayISO() }))}
+                        className="text-xs font-semibold text-rose-700 hover:text-rose-900 underline"
+                      >
+                        Use Today
+                      </button>
+                    </div>
+                    <input
+                      id="edit-student-end-date"
+                      ref={endDateInputRef}
+                      type="date"
+                      name="end_date"
+                      required
+                      value={formData.end_date}
+                      onChange={handleChange}
+                      className="w-full border border-rose-300 rounded-xl px-3.5 py-2 text-sm focus:ring-2 focus:ring-rose-500 outline-none bg-white transition"
+                    />
+                    <p className="text-[11px] text-rose-700 mt-1.5">
+                      Enter the actual date this student exited.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="md:col-span-2">
+                    <label htmlFor="edit-student-end-date" className="block text-xs font-semibold text-gray-700 mb-1">
+                      Student End Date <span className="text-gray-400 font-normal">(Optional)</span>
+                    </label>
+                    <input
+                      id="edit-student-end-date"
+                      ref={endDateInputRef}
+                      type="date"
+                      name="end_date"
+                      value={formData.end_date}
+                      onChange={handleChange}
+                      className="w-full border border-gray-300 rounded-xl px-3.5 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none bg-white transition"
+                    />
+                    <p className="text-[11px] text-gray-500 mt-1">
+                      {selectedBatch?.end_date
+                        ? `Leave blank to use batch end date (${new Date(`${selectedBatch.end_date}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}).`
+                        : 'Optional individual end date for this student.'}
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
 
