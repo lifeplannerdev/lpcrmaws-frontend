@@ -591,9 +591,27 @@ export default function BatchDetailPage() {
                               </span>
                             </td>
                             <td className="px-6 py-4">
-                              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                {student.status.toUpperCase()}
-                              </span>
+                              <div className="flex flex-col items-start gap-1">
+                                <span
+                                  className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                                    student.status === 'exited'
+                                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  }`}
+                                >
+                                  {student.status.toUpperCase()}
+                                </span>
+                                {student.end_date && (
+                                  <span className={`text-[11px] font-medium ${student.status === 'exited' ? 'text-rose-700' : 'text-gray-500'}`}>
+                                    {student.status === 'exited' ? 'Exited' : 'Ends'}:{' '}
+                                    {new Date(`${student.end_date}T00:00:00`).toLocaleDateString('en-IN', {
+                                      day: '2-digit',
+                                      month: 'short',
+                                      year: 'numeric',
+                                    })}
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="px-6 py-4 text-right">
                               <Link to={`/flag/students/${student.id}`} className="text-indigo-600 font-bold hover:text-indigo-800 text-xs">

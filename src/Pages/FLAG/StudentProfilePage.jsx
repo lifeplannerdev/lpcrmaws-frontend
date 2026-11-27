@@ -473,6 +473,20 @@ export default function StudentProfilePage() {
                       <span className="font-semibold text-gray-900">{student.updated_at ? new Date(student.updated_at).toLocaleDateString() : (student.joined_date ? new Date(student.joined_date).toLocaleDateString() : (student.created_at ? new Date(student.created_at).toLocaleDateString() : 'N/A'))}</span>
                     </div>
                     <div className="flex justify-between pb-3 border-b border-gray-100">
+                      <span className="text-gray-500">
+                        {student.status === 'exited' ? 'Actual End Date (Exited)' : 'Student End Date'}
+                      </span>
+                      <span className={`font-semibold ${student.status === 'exited' ? 'text-rose-700' : 'text-gray-900'}`}>
+                        {student.end_date
+                          ? new Date(`${student.end_date}T00:00:00`).toLocaleDateString()
+                          : student.status === 'exited'
+                            ? 'Not set'
+                            : student.batch_end_date
+                              ? 'Uses batch end date'
+                              : 'Not set'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between pb-3 border-b border-gray-100">
                       <span className="text-gray-500">Batch End Date</span>
                       <span className="font-semibold text-gray-900">
                         {student.batch_end_date
@@ -496,7 +510,7 @@ export default function StudentProfilePage() {
                   <div className="relative border-l-2 border-indigo-100 ml-4 space-y-8">
                     {history.map((h, i) => (
                       <div key={h.id} className="relative pl-6">
-                        <div className={`absolute -left-[9px] top-1 w-4 h-4 rounded-full border-2 border-white ${h.action === 'demoted' ? 'bg-red-500' : h.action === 'promoted' ? 'bg-green-500' : 'bg-indigo-500'}`}></div>
+                        <div className={`absolute -left-[9px] top-1 w-4 h-4 rounded-full border-2 border-white ${h.action === 'demoted' ? 'bg-red-500' : h.action === 'exited' ? 'bg-rose-500' : h.action === 'promoted' ? 'bg-green-500' : 'bg-indigo-500'}`}></div>
                         <h4 className="font-bold text-gray-900 flex items-center gap-2">
                           <span>{h.batch_name}</span>
                           {h.grade_code && (
@@ -506,6 +520,8 @@ export default function StudentProfilePage() {
                           )}
                           {h.action === 'demoted' ? (
                             <span className="text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded-md font-bold">Demoted</span>
+                          ) : h.action === 'exited' ? (
+                            <span className="text-xs bg-rose-100 text-rose-700 px-2 py-0.5 rounded-md font-bold">Exited</span>
                           ) : h.action === 'promoted' ? (
                             <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-md font-bold">Promoted</span>
                           ) : (

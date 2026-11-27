@@ -130,4 +130,97 @@ describe('FLAG batch end_date display across 3 pages', () => {
       expect(screen.getByText(/End Date:\s*15 Dec 2026/i)).toBeInTheDocument();
     });
   });
+
+  it('displays per-student end_date and exited end_date on StudentsPage', async () => {
+    global.fetch = vi.fn(async (url) => {
+      if (url.includes('/students/students/')) {
+        return {
+          ok: true,
+          json: async () => [
+            {
+              id: 29,
+              name: 'Custom End Student',
+              phone: '9000000001',
+              status: 'active',
+              batch: 10,
+              batch_name: 'CHN 1',
+              batch_end_date: '2026-12-15',
+              end_date: '2026-11-30',
+              campus_name: 'FLAG Kochi',
+              current_grade: 'B1',
+              fee_status: 'SETTLED',
+            },
+            {
+              id: 30,
+              name: 'Exited Student',
+              phone: '9000000002',
+              status: 'exited',
+              batch: null,
+              batch_name: null,
+              end_date: '2026-11-20',
+              campus_name: 'FLAG Kochi',
+              current_grade: null,
+              fee_status: 'EXITED',
+            },
+          ],
+        };
+      }
+      return { ok: true, json: async () => [] };
+    });
+
+    render(
+      <MemoryRouter>
+        <StudentsPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Custom End Student')).toBeInTheDocument();
+      expect(screen.getByText(/Ends:\s*30 Nov 2026/i)).toBeInTheDocument();
+      expect(screen.getByText('Exited Student')).toBeInTheDocument();
+      expect(screen.getByText(/Exited:\s*20 Nov 2026/i)).toBeInTheDocument();
+    });
+  });
+
+  it('displays Actual End Date (Exited) on StudentProfilePage Timeline when student is exited', async () => {
+    global.fetch = vi.fn(async (url) => {
+      if (url.includes('/students/students/30/')) {
+        return {
+          ok: true,
+          json: async () => ({
+            id: 30,
+            name: 'Exited Student',
+            phone: '9000000002',
+            status: 'exited',
+            campus_name: 'FLAG Kochi',
+            batch: 10,
+            batch_name: 'CHN 1',
+            batch_end_date: '2026-12-15',
+            end_date: '2026-11-20',
+            current_grade: 'B1',
+            package_name: 'A1 to B2 Package',
+            trainer_name: 'Aiswarya pk',
+            joined_date: '2026-04-22',
+            updated_at: '2026-11-21T10:00:00Z',
+          }),
+        };
+      }
+      return { ok: true, json: async () => [] };
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/flag/students/30']}>
+        <Routes>
+          <Route path="/flag/students/:id" element={<StudentProfilePage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Actual End Date (Exited)')).toBeInTheDocument();
+      expect(
+        screen.getByText(new Date('2026-11-20T00:00:00').toLocaleDateString())
+      ).toBeInTheDocument();
+    });
+  });
 });
