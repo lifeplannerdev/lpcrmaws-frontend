@@ -10,6 +10,7 @@ const DesktopNavbar = ({
   handleNavigation,
   handleLogout,
   onChatOpen,
+  chatUnreadCount = 0,
   notifications,
   unreadCount,
   onClearNotifications,
@@ -294,7 +295,8 @@ const DesktopNavbar = ({
         {/* Chat Button */}
         <button
           onClick={onChatOpen}
-          className={`flex items-center gap-1.5 px-3 py-2 rounded-lg font-medium text-sm transition-all ${
+          aria-label={chatUnreadCount > 0 ? `Chat (${chatUnreadCount} unread)` : 'Chat'}
+          className={`relative flex items-center gap-1.5 px-3 py-2 rounded-lg font-medium text-sm transition-all ${
             isFds 
               ? 'text-[#F5E6CC] hover:bg-[#3A2C1E] hover:text-[#C9A96E]' 
               : 'text-gray-700 hover:bg-indigo-50 hover:text-indigo-600'
@@ -302,6 +304,14 @@ const DesktopNavbar = ({
         >
           <MessageSquare size={17} />
           <span>Chat</span>
+          {chatUnreadCount > 0 && (
+            <span
+              data-testid="navbar-chat-unread-badge"
+              className="ml-0.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-none shadow-xs"
+            >
+              {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
+            </span>
+          )}
         </button>
 
         {/* Notification Bell */}

@@ -7,6 +7,7 @@ import DesktopNavbar from './DesktopNavbar';
 import MobileNavbar from './MobileNavbar';
 import CommandPalette from './CommandPalette';
 import { useUserChannel } from '../../hooks/useUserChannel';
+import { useChatUnread } from '../../context/ChatUnreadContext';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
@@ -15,6 +16,8 @@ const Navbar = () => {
   const location = useLocation();
   const { user, logout, accessToken, refreshAccessToken } = useAuth();
   const { hasAnyPermission, hasPermission } = usePermissions();
+  const chatUnread = useChatUnread();
+  const unreadUsersCount = chatUnread?.unreadUsersCount || 0;
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
@@ -239,6 +242,7 @@ const Navbar = () => {
             handleNavigation={handleNavigation}
             handleLogout={handleLogout}
             onChatOpen={handleChatOpen}
+            chatUnreadCount={unreadUsersCount}
             notifications={notifications}
             unreadCount={unreadCount}
             onClearNotifications={handleClearNotifications}
@@ -255,6 +259,7 @@ const Navbar = () => {
             isMobileMenuOpen={isMobileMenuOpen}
             setIsMobileMenuOpen={setIsMobileMenuOpen}
             onChatOpen={handleChatOpen}
+            chatUnreadCount={unreadUsersCount}
             notifications={notifications}
             unreadCount={unreadCount}
             onClearNotifications={handleClearNotifications}

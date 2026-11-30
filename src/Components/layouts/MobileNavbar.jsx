@@ -12,6 +12,7 @@ const MobileNavbar = ({
   isMobileMenuOpen,
   setIsMobileMenuOpen,
   onChatOpen,
+  chatUnreadCount = 0,
   notifications,
   unreadCount,
   onClearNotifications,
@@ -85,13 +86,22 @@ const MobileNavbar = ({
           {/* Chat Button */}
           <button
             onClick={onChatOpen}
-            className={`p-2 rounded-lg transition-colors ${
+            aria-label={chatUnreadCount > 0 ? `Chat (${chatUnreadCount} unread)` : 'Chat'}
+            className={`relative p-2 rounded-lg transition-colors ${
               isFds 
                 ? 'text-[#F5E6CC] hover:bg-[#3A2C1E] hover:text-[#C9A96E]' 
                 : 'text-gray-700 hover:bg-indigo-50 hover:text-indigo-600'
             }`}
           >
             <MessageSquare size={19} />
+            {chatUnreadCount > 0 && (
+              <span
+                data-testid="mobile-navbar-chat-unread-badge"
+                className="absolute -top-0.5 -right-0.5 inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full bg-red-500 text-white text-[9px] font-bold leading-none"
+              >
+                {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
+              </span>
+            )}
           </button>
 
           {/* Bell */}

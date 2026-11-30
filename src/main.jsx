@@ -7,6 +7,7 @@ import { PusherProvider } from './context/PusherContext';
 import { PermissionsProvider } from './context/PermissionsContext';
 import { ApiProvider } from './context/ApiContext';
 import { LiveCallProvider } from './context/LiveCallContext';
+import { ChatUnreadProvider } from './context/ChatUnreadContext';
 
 // Unregister any rogue/legacy service workers to prevent cache pollution
 if ('serviceWorker' in navigator) {
@@ -23,9 +24,11 @@ createRoot(document.getElementById('root')).render(
       <PermissionsProvider>
         <ApiProvider>
           <PusherProvider>
-            <LiveCallProvider>
-              <App />
-            </LiveCallProvider>
+            <ChatUnreadProvider>
+              <LiveCallProvider>
+                <App />
+              </LiveCallProvider>
+            </ChatUnreadProvider>
           </PusherProvider>
         </ApiProvider>
       </PermissionsProvider>
