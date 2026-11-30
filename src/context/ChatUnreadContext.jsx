@@ -111,6 +111,29 @@ export const ChatUnreadProvider = ({ children }) => {
         markConversationRead(data.conversation_id);
       }
     },
+    onGroupUpdated: (data) => {
+      const convId = data?.conversation_id;
+      if (!convId) return;
+      if (Array.isArray(data.removed_user_ids) && data.removed_user_ids.includes(user?.id)) {
+        setConversations((prev) => prev.filter((c) => c.id !== convId));
+        return;
+      }
+      if (data.conversation) {
+        setConversations((prev) => {
+          const exists = prev.some((c) => c.id === convId);
+          if (!exists) return [data.conversation, ...prev];
+          return prev.map((c) =>
+            c.id === convId
+              ? {
+                  ...c,
+                  name: data.conversation.name,
+                  participants: data.conversation.participants,
+                }
+              : c
+          );
+        });
+      }
+    },
   });
 
   const unreadUsersCount = useMemo(
