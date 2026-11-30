@@ -9,7 +9,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../Components/layouts/Navbar';
 import { useChatChannel } from '../hooks/useChatChannel';
-import { useUserChannel } from '../hooks/useUserChannel';
+import { useChatUnread } from '../context/ChatUnreadContext';
 
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
@@ -399,15 +399,23 @@ const ChatPage = () => {
   const navigate = useNavigate();
   const { user, accessToken, refreshAccessToken } = useAuth();
 
-  const [conversations, setConversations] = useState([]);
+  const chatUnreadCtx = useChatUnread();
+  const [localConversations, setLocalConversations] = useState([]);
+  const [localLoading, setLocalLoading] = useState(true);
+  const [localError, setLocalError] = useState(null);
+
+  const conversations = chatUnreadCtx ? chatUnreadCtx.conversations : localConversations;
+  const setConversations = chatUnreadCtx ? chatUnreadCtx.setConversations : setLocalConversations;
+  const loading = chatUnreadCtx ? chatUnreadCtx.loadingConversations : localLoading;
+  const error = chatUnreadCtx ? chatUnreadCtx.conversationsError : localError;
+  const markConversationRead = chatUnreadCtx?.markConversationRead;
+  const setActiveConvId = chatUnreadCtx?.setActiveConvId;
   const [messages, setMessages] = useState({});
   const [selectedConv, setSelectedConv] = useState(null);
   const [input, setInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  const [loading, setLoading] = useState(true);
   const [msgLoading, setMsgLoading] = useState(false);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState(null);
 
   // File attachment state
   const [attachedFile, setAttachedFile] = useState(null);  // File object
@@ -460,8 +468,11 @@ const ChatPage = () => {
   }, [getToken, user?.id]);
 
   const loadConversations = useCallback(async (silent = false) => {
+    if (chatUnreadCtx) {
+      return chatUnreadCtx.loadConversations(silent);
+    }
     try {
-      if (!silent) setLoading(true);
+      if (!silent) setLocalLoading(true);
       const token = await getToken();
       if (!token) return;
       const res = await fetch(`${API_BASE_URL}/conversations/`, {
@@ -470,14 +481,14 @@ const ChatPage = () => {
       });
       if (!res.ok) throw new Error();
       const data = await res.json();
-      setConversations(data.results || data);
-      setError(null);
+      setLocalConversations(data.results || data);
+      setLocalError(null);
     } catch {
-      if (!silent) setError('Could not load conversations.');
+      if (!silent) setLocalError('Could not load conversations.');
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent) setLocalLoading(false);
     }
-  }, [getToken]);
+  }, [chatUnreadCtx, getToken]);
 
   const loadMessages = useCallback(async (convId) => {
     try {
@@ -513,6 +524,7 @@ const ChatPage = () => {
   };
 
   const markMessagesRead = async (convId) => {
+    markConversationRead?.(convId);
     try {
       const token = await getToken();
       if (!token) return;
@@ -576,13 +588,18 @@ const ChatPage = () => {
   }, []);
 
   useEffect(() => {
+    setActiveConvId?.(selectedConv?.id ?? null);
     setReplyingTo(null);
     setHighlightedMsgId(null);
     if (!selectedConv) return;
     loadMessages(selectedConv.id);
     setShowGroupInfo(false);
     markMessagesRead(selectedConv.id);
-  }, [selectedConv]);
+  }, [selectedConv, setActiveConvId]);
+
+  useEffect(() => {
+    return () => setActiveConvId?.(null);
+  }, [setActiveConvId]);
 
   const handleNewMessage = useCallback((data) => {
     const targetConvId = data.conversation_id || selectedConv?.id;
@@ -614,11 +631,11 @@ const ChatPage = () => {
       if (selectedConv?.id === targetConvId) markMessagesRead(targetConvId);
     }
 
-    // Update sidebar last message
+    // Update sidebar last message (active conversation stays at 0 unread)
     setConversations((prev) =>
       prev.map((c) =>
         c.id === targetConvId
-          ? { ...c, last_message: data }
+          ? { ...c, last_message: data, unread_count: 0 }
           : c
       )
     );
@@ -655,19 +672,6 @@ const ChatPage = () => {
       setReplyingTo(curr => (curr?.id === data.message_id ? null : curr));
     }
   );
-
-  useUserChannel({
-    onNewConversation: () => {
-      loadConversations(true); // silent refresh
-    },
-    onChatMessage: (data) => {
-      // If we are NOT currently in the conversation where the message was sent,
-      // update the sidebar silently so we see the new message preview!
-      if (!selectedConv || selectedConv.id !== data.conversation_id) {
-        loadConversations(true);
-      }
-    }
-  });
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -918,25 +922,44 @@ const ChatPage = () => {
                 const isSel = selectedConv?.id === conv.id;
                 const lastMsg = conv.last_message;
                 const group = conv.type === 'GROUP';
+                const unread = conv.unread_count || 0;
                 return (
                   <button key={conv.id} onClick={() => handleSelectConv(conv)}
                     className={`w-full flex items-center gap-3 px-4 py-3 text-left border-b border-slate-50 transition
                       ${isSel ? 'bg-indigo-50 border-l-2 border-l-indigo-500' : 'border-l-2 border-l-transparent hover:bg-slate-50'}`}
                   >
-                    <Avatar name={name} isGroup={group} />
+                    <div className="relative flex-shrink-0">
+                      <Avatar name={name} isGroup={group} />
+                      {unread > 0 && (
+                        <span
+                          className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between mb-0.5">
                         <span className="text-sm font-semibold text-slate-900 truncate">{name}</span>
-                        {lastMsg && <span className="text-xs text-slate-400 flex-shrink-0 ml-2">{formatTime(lastMsg.created_at)}</span>}
+                        {lastMsg && <span className={`text-xs flex-shrink-0 ml-2 ${unread > 0 ? 'text-emerald-600 font-semibold' : 'text-slate-400'}`}>{formatTime(lastMsg.created_at)}</span>}
                       </div>
-                      <p className="text-xs text-slate-500 truncate">
-                        {lastMsg ? (
-                          <>
-                            {lastMsg.sender?.id === user?.id && <span className="font-medium">You: </span>}
-                            {lastMsg.file && !lastMsg.text ? '📎 Attachment' : lastMsg.text}
-                          </>
-                        ) : 'No messages yet'}
-                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className={`text-xs truncate ${unread > 0 ? 'font-semibold text-slate-800' : 'text-slate-500'}`}>
+                          {lastMsg ? (
+                            <>
+                              {lastMsg.sender?.id === user?.id && <span className="font-medium">You: </span>}
+                              {lastMsg.file && !lastMsg.text ? '📎 Attachment' : lastMsg.text}
+                            </>
+                          ) : 'No messages yet'}
+                        </p>
+                        {unread > 0 && (
+                          <span
+                            data-testid={`conv-unread-badge-${conv.id}`}
+                            className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-500 text-white text-[11px] font-bold leading-none flex-shrink-0"
+                          >
+                            {unread > 99 ? '99+' : unread}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </button>
                 );
