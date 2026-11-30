@@ -10,6 +10,12 @@ import { useAuth } from '../context/AuthContext';
 import Navbar from '../Components/layouts/Navbar';
 import { useChatChannel } from '../hooks/useChatChannel';
 import { useChatUnread } from '../context/ChatUnreadContext';
+import {
+  getMentionTrigger,
+  insertMentionToken,
+  segmentTextWithMentions,
+  extractMentionedIdsFromText,
+} from '../utils/chatMentions';
 
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
@@ -30,10 +36,16 @@ function getInitials(name = '') {
   return name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 }
 
+function getUserDisplayName(u) {
+  if (!u) return 'Unknown';
+  const full = (u.full_name || `${u.first_name || ''} ${u.last_name || ''}`).trim();
+  return full || u.username || 'Unknown';
+}
+
 function getConversationName(conv, currentUser) {
   if (conv.type === 'GROUP') return conv.name || 'Group';
   const other = conv.participants?.find((p) => p.id !== currentUser?.id);
-  return other?.username || 'Unknown';
+  return getUserDisplayName(other);
 }
 
 function formatFileSize(bytes) {
@@ -198,11 +210,41 @@ const AttachmentPreview = ({ file, onRemove }) => {
   );
 };
 
+// ─── Mention text renderer ───────────────────────────────────────────────────
+
+const MentionText = ({ text, mentions = [], participants = [], currentUserId, isMe = false }) => {
+  const segments = segmentTextWithMentions(text, mentions, participants);
+  return (
+    <p className="whitespace-pre-wrap break-words">
+      {segments.map((seg, idx) => {
+        if (seg.type !== 'mention') {
+          return <React.Fragment key={idx}>{seg.value}</React.Fragment>;
+        }
+        const isSelfMention = seg.user?.id === currentUserId;
+        const pillClass = isMe
+          ? 'bg-white/20 text-white font-semibold px-1 py-0.5 rounded'
+          : isSelfMention
+            ? 'bg-amber-100 text-amber-900 font-semibold px-1 py-0.5 rounded ring-1 ring-amber-300'
+            : 'bg-indigo-50 text-indigo-700 font-semibold px-1 py-0.5 rounded';
+        return (
+          <span
+            key={idx}
+            title={getUserDisplayName(seg.user)}
+            className={pillClass}
+          >
+            {seg.value}
+          </span>
+        );
+      })}
+    </p>
+  );
+};
+
 // ─── Quoted reply preview (inside message bubble) ────────────────────────────
 
 const QuotedMessagePreview = ({ replyTo, isMe, currentUserId, onJump }) => {
   if (!replyTo) return null;
-  const senderLabel = replyTo.sender?.id === currentUserId ? 'You' : (replyTo.sender?.username || 'Unknown');
+  const senderLabel = replyTo.sender?.id === currentUserId ? 'You' : getUserDisplayName(replyTo.sender);
   const previewText = getReplyPreviewText(replyTo);
   const showFileHint = Boolean(replyTo.file && !replyTo.text?.trim());
 
@@ -231,7 +273,7 @@ const QuotedMessagePreview = ({ replyTo, isMe, currentUserId, onJump }) => {
 
 const ReplyPreviewBanner = ({ replyingTo, currentUserId, onCancel }) => {
   if (!replyingTo) return null;
-  const targetName = replyingTo.sender?.id === currentUserId ? 'yourself' : (replyingTo.sender?.username || 'Unknown');
+  const targetName = replyingTo.sender?.id === currentUserId ? 'yourself' : getUserDisplayName(replyingTo.sender);
   const previewText = getReplyPreviewText(replyingTo);
   const fileUrl = replyingTo.file || null;
   const filename = replyingTo._optimisticFilename || (fileUrl ? fileUrl.split('/').pop()?.split('?')[0] : '');
@@ -285,7 +327,8 @@ const EmployeePicker = ({ employees, selected, onToggle, search, onSearch, singl
       ) : (
         employees.map((emp, idx) => {
           const isSelected = selected.includes(emp.id);
-          const [bg, fg] = getColorClass(emp.username);
+          const empName = getUserDisplayName(emp);
+          const [bg, fg] = getColorClass(empName);
           return (
             <button
               key={emp.id}
@@ -295,10 +338,10 @@ const EmployeePicker = ({ employees, selected, onToggle, search, onSearch, singl
                 hover:bg-indigo-50`}
             >
               <div className={`w-8 h-8 rounded-full ${bg} ${fg} text-xs font-bold flex items-center justify-center flex-shrink-0`}>
-                {getInitials(emp.username)}
+                {getInitials(empName)}
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-slate-800 truncate">{emp.username}</p>
+                <p className="text-sm font-semibold text-slate-800 truncate">{empName}</p>
                 {emp.role && <p className="text-xs text-slate-400">{emp.role}</p>}
               </div>
               {isSelected && !single && <Check size={14} className="text-indigo-500 flex-shrink-0" />}
@@ -456,15 +499,16 @@ const GroupInfoPanel = ({
             const isMe = p.id === currentUser?.id;
             const isAdmin = p.id === createdBy || p.is_admin;
             const canRemove = p.id !== createdBy && participants.length > 1;
-            const [bg, fg] = getColorClass(p.username || '');
+            const displayName = getUserDisplayName(p);
+            const [bg, fg] = getColorClass(displayName);
             return (
               <div key={p.id} className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl border transition ${isMe ? 'bg-indigo-50 border-indigo-100' : 'bg-white border-slate-100'}`}>
                 <div className={`w-8 h-8 rounded-full ${bg} ${fg} text-xs font-bold flex items-center justify-center flex-shrink-0`}>
-                  {getInitials(p.username)}
+                  {getInitials(displayName)}
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1">
-                    <p className="text-sm font-semibold text-slate-800 truncate">{p.username}{isMe ? ' (You)' : ''}</p>
+                    <p className="text-sm font-semibold text-slate-800 truncate">{displayName}{isMe ? ' (You)' : ''}</p>
                     {isAdmin && <Crown size={11} className="text-amber-400 flex-shrink-0" />}
                   </div>
                   {p.role && <p className="text-xs text-slate-400 truncate">{p.role}</p>}
@@ -477,8 +521,8 @@ const GroupInfoPanel = ({
                     type="button"
                     disabled={updatingGroup}
                     onClick={() => onRemoveMember?.(p.id)}
-                    title={`Remove ${p.username}`}
-                    aria-label={`Remove ${p.username}`}
+                    title={`Remove ${displayName}`}
+                    aria-label={`Remove ${displayName}`}
                     className="p-1 rounded-md text-slate-400 hover:text-red-500 hover:bg-red-50 transition flex-shrink-0 disabled:opacity-50"
                   >
                     <X size={13} />
@@ -526,6 +570,11 @@ const ChatPage = () => {
   const [highlightedMsgId, setHighlightedMsgId] = useState(null);
   const messageRefs = useRef({});
   const highlightTimerRef = useRef(null);
+
+  // Mention autocomplete state
+  const [mentionTrigger, setMentionTrigger] = useState(null);
+  const [mentionActiveIdx, setMentionActiveIdx] = useState(0);
+  const [selectedMentionIds, setSelectedMentionIds] = useState([]);
 
   // Employee / modal state
   const [employees, setEmployees] = useState([]);
@@ -743,7 +792,7 @@ const ChatPage = () => {
     setConversations((prev) =>
       prev.map((c) =>
         c.id === targetConvId
-          ? { ...c, last_message: data, unread_count: 0 }
+          ? { ...c, last_message: data, unread_count: 0, unread_mention_count: 0 }
           : c
       )
     );
@@ -828,6 +877,42 @@ const ChatPage = () => {
     setAttachedFile(null);
   };
 
+  const mentionCandidates = React.useMemo(() => {
+    if (!mentionTrigger || !selectedConv?.participants) return [];
+    const q = (mentionTrigger.query || '').toLowerCase();
+    return selectedConv.participants.filter((p) => {
+      if (!p || p.is_active === false || p.id === user?.id) return false;
+      if (!q) return true;
+      const display = getUserDisplayName(p).toLowerCase();
+      const uname = (p.username || '').toLowerCase();
+      return display.includes(q) || uname.includes(q);
+    });
+  }, [mentionTrigger, selectedConv?.participants, user?.id]);
+
+  useEffect(() => {
+    setMentionActiveIdx(0);
+  }, [mentionTrigger?.query, selectedConv?.id]);
+
+  const updateMentionTriggerFromInput = (value, cursorPos) => {
+    const trigger = getMentionTrigger(value, cursorPos);
+    setMentionTrigger(trigger);
+  };
+
+  const handleSelectMention = (member) => {
+    if (!member || !mentionTrigger) return;
+    const uname = member.username || getUserDisplayName(member).replace(/\s+/g, '_');
+    const { nextText, nextCursorPos } = insertMentionToken(input, mentionTrigger, uname);
+    setInput(nextText);
+    setSelectedMentionIds((prev) => (prev.includes(member.id) ? prev : [...prev, member.id]));
+    setMentionTrigger(null);
+    requestAnimationFrame(() => {
+      if (inputRef.current) {
+        inputRef.current.focus();
+        inputRef.current.setSelectionRange(nextCursorPos, nextCursorPos);
+      }
+    });
+  };
+
   // ── Send message (text + optional file) ──
 
   const handleSend = async () => {
@@ -836,7 +921,16 @@ const ChatPage = () => {
     if ((!hasText && !hasFile) || !selectedConv || sending) return;
 
     const text = input.trim();
+    const mentionIds = extractMentionedIdsFromText(
+      text,
+      selectedConv.participants,
+      user?.id,
+      selectedMentionIds
+    );
+    const mentionUsers = (selectedConv.participants || []).filter((p) => mentionIds.includes(p.id));
     setInput('');
+    setMentionTrigger(null);
+    setSelectedMentionIds([]);
     const fileToSend = attachedFile;
     setAttachedFile(null);
     const replyTarget = replyingTo;
@@ -848,7 +942,7 @@ const ChatPage = () => {
     const optimistic = {
       id: clientId,
       client_id: clientId,
-      sender: { id: user?.id, username: user?.username },
+      sender: { id: user?.id, username: user?.username, full_name: getUserDisplayName(user) },
       text: text || null,
       file: fileToSend ? URL.createObjectURL(fileToSend) : null,
       _optimisticFilename: fileToSend?.name,
@@ -862,6 +956,7 @@ const ChatPage = () => {
             created_at: replyTarget.created_at,
           }
         : null,
+      mentions: mentionUsers,
       created_at: new Date().toISOString(),
       optimistic: true,
       delivered_to: [],
@@ -879,6 +974,7 @@ const ChatPage = () => {
       if (text) formData.append('text', text);
       if (fileToSend) formData.append('file', fileToSend);
       if (replyTarget?.id) formData.append('reply_to', replyTarget.id);
+      if (mentionIds.length > 0) formData.append('mentions', JSON.stringify(mentionIds));
 
       const res = await fetch(`${API_BASE_URL}/send/`, {
         method: 'POST',
@@ -921,6 +1017,28 @@ const ChatPage = () => {
   };
 
   const handleKeyDown = (e) => {
+    if (mentionTrigger && mentionCandidates.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setMentionActiveIdx((i) => (i + 1) % mentionCandidates.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setMentionActiveIdx((i) => (i - 1 + mentionCandidates.length) % mentionCandidates.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        handleSelectMention(mentionCandidates[mentionActiveIdx] || mentionCandidates[0]);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMentionTrigger(null);
+        return;
+      }
+    }
     if (e.key === 'Escape' && replyingTo) {
       e.preventDefault();
       setReplyingTo(null);
@@ -931,7 +1049,12 @@ const ChatPage = () => {
 
   // ── Conversation actions ──
 
-  const handleSelectConv = (conv) => { setSelectedConv(conv); setMobileView('chat'); };
+  const handleSelectConv = (conv) => {
+    setSelectedConv(conv);
+    setMobileView('chat');
+    setMentionTrigger(null);
+    setSelectedMentionIds([]);
+  };
   const handleBackToSidebar = () => {
     setSelectedConv(null);
     setMobileView('sidebar');
@@ -1047,11 +1170,11 @@ const ChatPage = () => {
   const filteredConvs = conversations.filter(c =>
     getConversationName(c, user).toLowerCase().includes(searchQuery.toLowerCase())
   );
-  const filteredForGroup = employees.filter(e => e.is_active !== false && e.username.toLowerCase().includes(groupSearch.toLowerCase()));
-  const filteredForDirect = employees.filter(e => e.is_active !== false && e.username.toLowerCase().includes(directSearch.toLowerCase()));
+  const filteredForGroup = employees.filter(e => e.is_active !== false && `${getUserDisplayName(e)} ${e.username || ''}`.toLowerCase().includes(groupSearch.toLowerCase()));
+  const filteredForDirect = employees.filter(e => e.is_active !== false && `${getUserDisplayName(e)} ${e.username || ''}`.toLowerCase().includes(directSearch.toLowerCase()));
   const existingGroupMemberIds = new Set((selectedConv?.participants || []).map(p => p.id));
   const filteredForAddMembers = employees.filter(
-    e => e.is_active !== false && !existingGroupMemberIds.has(e.id) && e.username.toLowerCase().includes(addMembersSearch.toLowerCase())
+    e => e.is_active !== false && !existingGroupMemberIds.has(e.id) && `${getUserDisplayName(e)} ${e.username || ''}`.toLowerCase().includes(addMembersSearch.toLowerCase())
   );
   const currentMessages = selectedConv ? messages[selectedConv.id] || [] : [];
   const convName = selectedConv ? getConversationName(selectedConv, user) : '';
@@ -1114,6 +1237,7 @@ const ChatPage = () => {
                 const lastMsg = conv.last_message;
                 const group = conv.type === 'GROUP';
                 const unread = conv.unread_count || 0;
+                const unreadMentions = conv.unread_mention_count || 0;
                 return (
                   <button key={conv.id} onClick={() => handleSelectConv(conv)}
                     className={`w-full flex items-center gap-3 px-4 py-3 text-left border-b border-slate-50 transition
@@ -1142,14 +1266,25 @@ const ChatPage = () => {
                             </>
                           ) : 'No messages yet'}
                         </p>
-                        {unread > 0 && (
-                          <span
-                            data-testid={`conv-unread-badge-${conv.id}`}
-                            className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-500 text-white text-[11px] font-bold leading-none flex-shrink-0"
-                          >
-                            {unread > 99 ? '99+' : unread}
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1 flex-shrink-0">
+                          {unreadMentions > 0 && (
+                            <span
+                              data-testid={`conv-mention-badge-${conv.id}`}
+                              title={`${unreadMentions} unread mention${unreadMentions > 1 ? 's' : ''}`}
+                              className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold leading-none"
+                            >
+                              @
+                            </span>
+                          )}
+                          {unread > 0 && (
+                            <span
+                              data-testid={`conv-unread-badge-${conv.id}`}
+                              className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-500 text-white text-[11px] font-bold leading-none"
+                            >
+                              {unread > 99 ? '99+' : unread}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </button>
@@ -1307,7 +1442,7 @@ const ChatPage = () => {
                             </div>
                           )}
                           <div className={`flex mb-0.5 gap-2 items-end ${isMe ? 'justify-end' : 'justify-start'} group relative`}>
-                            {!isMe && <Avatar name={msg.sender?.username || ''} size="sm" />}
+                            {!isMe && <Avatar name={getUserDisplayName(msg.sender)} size="sm" />}
                             
                             {isMe && !msg.optimistic && (
                               <div className="flex items-center gap-0.5 mb-6 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
@@ -1334,7 +1469,7 @@ const ChatPage = () => {
 
                             <div className="max-w-[80%] sm:max-w-[70%] md:max-w-[62%]">
                               {!isMe && isGroup && (
-                                <p className="text-xs font-semibold text-indigo-500 mb-1 pl-0.5">{msg.sender?.username}</p>
+                                <p className="text-xs font-semibold text-indigo-500 mb-1 pl-0.5">{getUserDisplayName(msg.sender)}</p>
                               )}
                               <div className={`px-3.5 py-2 text-sm leading-relaxed transition-shadow
                                 ${isMe
@@ -1349,7 +1484,15 @@ const ChatPage = () => {
                                   currentUserId={user?.id}
                                   onJump={scrollToMessage}
                                 />
-                                {msg.text && <p className="whitespace-pre-wrap break-words">{msg.text}</p>}
+                                {msg.text && (
+                                  <MentionText
+                                    text={msg.text}
+                                    mentions={msg.mentions}
+                                    participants={selectedConv?.participants}
+                                    currentUserId={user?.id}
+                                    isMe={isMe}
+                                  />
+                                )}
                                 {fileUrl && (
                                   <FilePreview fileUrl={fileUrl} filename={filename} />
                                 )}
@@ -1436,7 +1579,50 @@ const ChatPage = () => {
               </div>
 
               {/* Input bar */}
-              <div className="px-4 md:px-5 pt-3 pb-4 bg-white border-t border-slate-100 flex-shrink-0">
+              <div className="px-4 md:px-5 pt-3 pb-4 bg-white border-t border-slate-100 flex-shrink-0 relative">
+                {/* @mention autocomplete popover */}
+                {mentionTrigger && mentionCandidates.length > 0 && (
+                  <div
+                    role="listbox"
+                    aria-label="Mention member"
+                    className="absolute left-4 right-4 md:left-5 md:right-5 bottom-full mb-2 bg-white border border-slate-200 rounded-2xl shadow-xl max-h-56 overflow-y-auto z-30 py-1"
+                  >
+                    {mentionCandidates.map((member, idx) => {
+                      const displayName = getUserDisplayName(member);
+                      const isActive = idx === mentionActiveIdx;
+                      return (
+                        <button
+                          key={member.id}
+                          type="button"
+                          role="option"
+                          aria-selected={isActive}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            handleSelectMention(member);
+                          }}
+                          onMouseEnter={() => setMentionActiveIdx(idx)}
+                          className={`w-full flex items-center gap-2.5 px-3 py-2 text-left transition ${
+                            isActive ? 'bg-indigo-50' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <Avatar name={displayName} size="sm" />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-semibold text-slate-800 truncate">{displayName}</p>
+                            {member.username && (
+                              <p className="text-xs text-slate-400 truncate">@{member.username}</p>
+                            )}
+                          </div>
+                          {member.role && (
+                            <span className="text-[11px] font-medium text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full flex-shrink-0">
+                              {member.role}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {/* Reply preview strip */}
                 {replyingTo && (
                   <ReplyPreviewBanner
@@ -1474,10 +1660,13 @@ const ChatPage = () => {
                     ref={inputRef}
                     value={input}
                     onChange={e => {
-                      setInput(e.target.value);
+                      const nextVal = e.target.value;
+                      setInput(nextVal);
+                      updateMentionTriggerFromInput(nextVal, e.target.selectionStart ?? nextVal.length);
                       e.target.style.height = 'auto';
                       e.target.style.height = Math.min(e.target.scrollHeight, 120) + 'px';
                     }}
+                    onClick={e => updateMentionTriggerFromInput(e.target.value, e.target.selectionStart ?? e.target.value.length)}
                     onKeyDown={handleKeyDown}
                     placeholder={attachedFile ? 'Add a caption...' : 'Type a message...'}
                     rows={1}

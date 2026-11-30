@@ -176,6 +176,14 @@ const Navbar = () => {
       time: new Date().toISOString(),
       is_read: false,
     }),
+    onChatMention: (data) => addNotification({
+      id: Date.now(),
+      type: 'chat',
+      message: data.message,
+      by: data.sender_name,
+      time: new Date().toISOString(),
+      is_read: false,
+    }),
     onReminderAssigned: (data) => addNotification({
       id: Date.now(),
       type: 'reminder',

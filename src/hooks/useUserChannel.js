@@ -9,6 +9,7 @@ export const useUserChannel = ({
   onLeadAssigned,
   onNewConversation,
   onChatMessage,
+  onChatMention,
   onChatMessagesRead,
   onGroupUpdated,
   onIncomingCall,
@@ -31,6 +32,7 @@ export const useUserChannel = ({
   const onLeadAssignedRef = useRef(onLeadAssigned);
   const onNewConversationRef = useRef(onNewConversation);
   const onChatMessageRef = useRef(onChatMessage);
+  const onChatMentionRef = useRef(onChatMention);
   const onChatMessagesReadRef = useRef(onChatMessagesRead);
   const onGroupUpdatedRef = useRef(onGroupUpdated);
   const onIncomingCallRef = useRef(onIncomingCall);
@@ -50,6 +52,7 @@ export const useUserChannel = ({
     onLeadAssignedRef.current = onLeadAssigned;
     onNewConversationRef.current = onNewConversation;
     onChatMessageRef.current = onChatMessage;
+    onChatMentionRef.current = onChatMention;
     onChatMessagesReadRef.current = onChatMessagesRead;
     onGroupUpdatedRef.current = onGroupUpdated;
     onIncomingCallRef.current = onIncomingCall;
@@ -74,6 +77,7 @@ export const useUserChannel = ({
     const handleLeadAssigned = (data) => onLeadAssignedRef.current?.(data);
     const handleNewConv = (data) => onNewConversationRef.current?.(data);
     const handleChatMsg = (data) => onChatMessageRef.current?.(data);
+    const handleChatMention = (data) => onChatMentionRef.current?.(data);
     const handleChatMsgsRead = (data) => onChatMessagesReadRef.current?.(data);
     const handleGroupUpdated = (data) => onGroupUpdatedRef.current?.(data);
     const handleIncomingCall = (data) => onIncomingCallRef.current?.(data);
@@ -91,6 +95,7 @@ export const useUserChannel = ({
     channelRef.current.bind('lead.assigned', handleLeadAssigned);
     channelRef.current.bind('new-conversation', handleNewConv);
     channelRef.current.bind('chat.new_message', handleChatMsg);
+    channelRef.current.bind('chat.mentioned', handleChatMention);
     channelRef.current.bind('chat.messages_read', handleChatMsgsRead);
     channelRef.current.bind('chat.group_updated', handleGroupUpdated);
     channelRef.current.bind('telephony.incoming_call', handleIncomingCall);
@@ -109,6 +114,7 @@ export const useUserChannel = ({
       channelRef.current?.unbind('lead.assigned', handleLeadAssigned);
       channelRef.current?.unbind('new-conversation', handleNewConv);
       channelRef.current?.unbind('chat.new_message', handleChatMsg);
+      channelRef.current?.unbind('chat.mentioned', handleChatMention);
       channelRef.current?.unbind('chat.messages_read', handleChatMsgsRead);
       channelRef.current?.unbind('chat.group_updated', handleGroupUpdated);
       channelRef.current?.unbind('telephony.incoming_call', handleIncomingCall);

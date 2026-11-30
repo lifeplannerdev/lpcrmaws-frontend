@@ -62,7 +62,7 @@ export const ChatUnreadProvider = ({ children }) => {
   const markConversationRead = useCallback((convId) => {
     if (!convId) return;
     setConversations((prev) =>
-      prev.map((c) => (c.id === convId ? { ...c, unread_count: 0 } : c))
+      prev.map((c) => (c.id === convId ? { ...c, unread_count: 0, unread_mention_count: 0 } : c))
     );
   }, []);
 
@@ -79,6 +79,10 @@ export const ChatUnreadProvider = ({ children }) => {
 
       const isFromMe = data.sender?.id === user?.id;
       const isViewingConv = activeConvIdRef.current === targetConvId;
+      const isMentioned =
+        !isFromMe &&
+        Array.isArray(data.mentions) &&
+        data.mentions.some((m) => m?.id === user?.id);
 
       setConversations((prev) => {
         const idx = prev.findIndex((c) => c.id === targetConvId);
@@ -87,11 +91,16 @@ export const ChatUnreadProvider = ({ children }) => {
         const existing = prev[idx];
         const nextUnread =
           isFromMe || isViewingConv ? 0 : (existing.unread_count || 0) + 1;
+        const nextUnreadMentions =
+          isFromMe || isViewingConv
+            ? 0
+            : (existing.unread_mention_count || 0) + (isMentioned ? 1 : 0);
 
         const updated = {
           ...existing,
           last_message: data,
           unread_count: nextUnread,
+          unread_mention_count: nextUnreadMentions,
         };
 
         // Move updated conversation to top
