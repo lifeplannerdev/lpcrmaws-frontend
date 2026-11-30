@@ -6,7 +6,7 @@ import { usePusher } from '../context/PusherContext';
 // onMessagesDelivered: (data) => void
 // onMessagesRead: (data) => void
 // onMessageDeleted: (data) => void
-export const useChatChannel = (conversationId, onNewMessage, onMessagesDelivered, onMessagesRead, onMessageDeleted) => {
+export const useChatChannel = (conversationId, onNewMessage, onMessagesDelivered, onMessagesRead, onMessageDeleted, onGroupUpdated) => {
   const { pusher, isReady } = usePusher();
   const channelRef = useRef(null);
 
@@ -14,12 +14,14 @@ export const useChatChannel = (conversationId, onNewMessage, onMessagesDelivered
   const onMessagesDeliveredRef = useRef(onMessagesDelivered);
   const onMessagesReadRef = useRef(onMessagesRead);
   const onMessageDeletedRef = useRef(onMessageDeleted);
+  const onGroupUpdatedRef = useRef(onGroupUpdated);
 
   useEffect(() => {
     onNewMessageRef.current = onNewMessage;
     onMessagesDeliveredRef.current = onMessagesDelivered;
     onMessagesReadRef.current = onMessagesRead;
     onMessageDeletedRef.current = onMessageDeleted;
+    onGroupUpdatedRef.current = onGroupUpdated;
   });
 
   useEffect(() => {
@@ -42,6 +44,10 @@ export const useChatChannel = (conversationId, onNewMessage, onMessagesDelivered
 
     channelRef.current.bind('message-deleted', (data) => {
       onMessageDeletedRef.current?.(data);
+    });
+
+    channelRef.current.bind('group-updated', (data) => {
+      onGroupUpdatedRef.current?.(data);
     });
 
     return () => {

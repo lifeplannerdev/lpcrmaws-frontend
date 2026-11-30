@@ -3,7 +3,7 @@ import {
   Send, Paperclip, Search, MoreVertical, ArrowLeft, Users,
   MessageSquare, X, Check, CheckCheck, Loader2,
   RefreshCw, UserPlus, Info, Crown, FileText, Image, Film,
-  Music, Archive, File, Download, XCircle, Trash2, Reply,
+  Music, Archive, File, Download, XCircle, Trash2, Reply, Pencil,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -337,10 +337,37 @@ const Modal = ({ open, onClose, title, children }) => {
 
 // ─── Group info panel ─────────────────────────────────────────────────────────
 
-const GroupInfoPanel = ({ conv, currentUser, onClose }) => {
+const GroupInfoPanel = ({
+  conv,
+  currentUser,
+  onClose,
+  onUpdateGroupName,
+  onOpenAddMembers,
+  onRemoveMember,
+  updatingGroup = false,
+}) => {
+  const [editingName, setEditingName] = useState(false);
+  const [nameInput, setNameInput] = useState(conv?.name || '');
+
+  useEffect(() => {
+    setEditingName(false);
+    setNameInput(conv?.name || '');
+  }, [conv?.id, conv?.name]);
+
   if (!conv || conv.type !== 'GROUP') return null;
   const participants = (conv.participants || []).filter(p => p.is_active !== false);
   const createdBy = conv.created_by;
+
+  const handleSaveName = async () => {
+    const trimmed = nameInput.trim();
+    if (!trimmed || trimmed === conv.name) {
+      setEditingName(false);
+      setNameInput(conv.name || '');
+      return;
+    }
+    const ok = await onUpdateGroupName?.(trimmed);
+    if (ok) setEditingName(false);
+  };
 
   return (
     <div className="w-72 border-l border-slate-100 bg-slate-50 flex flex-col flex-shrink-0 h-full overflow-y-auto">
@@ -357,17 +384,78 @@ const GroupInfoPanel = ({ conv, currentUser, onClose }) => {
         <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-100 to-indigo-200 flex items-center justify-center shadow-md">
           <Users size={28} className="text-indigo-500" />
         </div>
-        <div className="text-center">
-          <p className="text-base font-bold text-slate-900">{conv.name || 'Group'}</p>
+        <div className="text-center w-full">
+          {editingName ? (
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={nameInput}
+                onChange={(e) => setNameInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSaveName();
+                  if (e.key === 'Escape') {
+                    setEditingName(false);
+                    setNameInput(conv.name || '');
+                  }
+                }}
+                autoFocus
+                disabled={updatingGroup}
+                aria-label="Group name"
+                className="flex-1 min-w-0 px-2.5 py-1 text-sm font-semibold text-slate-900 bg-white border border-indigo-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-200"
+              />
+              <button
+                type="button"
+                onClick={handleSaveName}
+                disabled={updatingGroup || !nameInput.trim()}
+                title="Save group name"
+                className="p-1.5 rounded-lg bg-indigo-500 text-white hover:bg-indigo-600 disabled:opacity-50 transition"
+              >
+                <Check size={13} />
+              </button>
+              <button
+                type="button"
+                onClick={() => { setEditingName(false); setNameInput(conv.name || ''); }}
+                disabled={updatingGroup}
+                title="Cancel"
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-200 transition"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-center gap-1.5">
+              <p className="text-base font-bold text-slate-900 truncate">{conv.name || 'Group'}</p>
+              <button
+                type="button"
+                onClick={() => setEditingName(true)}
+                title="Edit group name"
+                aria-label="Edit group name"
+                className="p-1 rounded-md text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition"
+              >
+                <Pencil size={13} />
+              </button>
+            </div>
+          )}
           <p className="text-xs text-slate-400 mt-1">Group · {participants.length} members</p>
         </div>
       </div>
       <div className="p-4 flex-1">
-        <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">Members</p>
+        <div className="flex items-center justify-between mb-3">
+          <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Members</p>
+          <button
+            type="button"
+            onClick={onOpenAddMembers}
+            className="flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 px-2 py-1 rounded-lg transition"
+          >
+            <UserPlus size={12} />
+            <span>Add</span>
+          </button>
+        </div>
         <div className="flex flex-col gap-2">
           {participants.map((p) => {
             const isMe = p.id === currentUser?.id;
             const isAdmin = p.id === createdBy || p.is_admin;
+            const canRemove = p.id !== createdBy && participants.length > 1;
             const [bg, fg] = getColorClass(p.username || '');
             return (
               <div key={p.id} className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl border transition ${isMe ? 'bg-indigo-50 border-indigo-100' : 'bg-white border-slate-100'}`}>
@@ -383,6 +471,18 @@ const GroupInfoPanel = ({ conv, currentUser, onClose }) => {
                 </div>
                 {isAdmin && (
                   <span className="text-[10px] font-semibold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded flex-shrink-0">Admin</span>
+                )}
+                {canRemove && (
+                  <button
+                    type="button"
+                    disabled={updatingGroup}
+                    onClick={() => onRemoveMember?.(p.id)}
+                    title={`Remove ${p.username}`}
+                    aria-label={`Remove ${p.username}`}
+                    className="p-1 rounded-md text-slate-400 hover:text-red-500 hover:bg-red-50 transition flex-shrink-0 disabled:opacity-50"
+                  >
+                    <X size={13} />
+                  </button>
                 )}
               </div>
             );
@@ -440,6 +540,14 @@ const ChatPage = () => {
   const [groupSearch, setGroupSearch] = useState('');
   const [groupSaving, setGroupSaving] = useState(false);
   const [showGroupInfo, setShowGroupInfo] = useState(false);
+  const [showHeaderMenu, setShowHeaderMenu] = useState(false);
+  const headerMenuRef = useRef(null);
+  const [showEditGroupName, setShowEditGroupName] = useState(false);
+  const [editGroupNameValue, setEditGroupNameValue] = useState('');
+  const [showAddMembers, setShowAddMembers] = useState(false);
+  const [addMembersSelected, setAddMembersSelected] = useState([]);
+  const [addMembersSearch, setAddMembersSearch] = useState('');
+  const [groupUpdating, setGroupUpdating] = useState(false);
   const [mobileView, setMobileView] = useState('sidebar');
 
   const messagesEndRef = useRef(null);
@@ -670,6 +778,29 @@ const ChatPage = () => {
         });
       }
       setReplyingTo(curr => (curr?.id === data.message_id ? null : curr));
+    },
+    (data) => { // onGroupUpdated
+      const convId = data?.conversation_id;
+      if (!convId) return;
+      if (Array.isArray(data.removed_user_ids) && data.removed_user_ids.includes(user?.id)) {
+        setConversations(prev => prev.filter(c => c.id !== convId));
+        if (selectedConv?.id === convId) setSelectedConv(null);
+        return;
+      }
+      if (data.conversation) {
+        setConversations(prev =>
+          prev.map(c =>
+            c.id === convId
+              ? { ...c, name: data.conversation.name, participants: data.conversation.participants }
+              : c
+          )
+        );
+        if (selectedConv?.id === convId) {
+          setSelectedConv(prev =>
+            prev ? { ...prev, name: data.conversation.name, participants: data.conversation.participants } : prev
+          );
+        }
+      }
     }
   );
 
@@ -852,6 +983,62 @@ const ChatPage = () => {
     finally { setGroupSaving(false); }
   };
 
+  useEffect(() => {
+    const handleOutside = (e) => {
+      if (headerMenuRef.current && !headerMenuRef.current.contains(e.target)) {
+        setShowHeaderMenu(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') setShowHeaderMenu(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, []);
+
+  useEffect(() => {
+    setShowHeaderMenu(false);
+  }, [selectedConv?.id]);
+
+  const handleUpdateGroup = useCallback(async (convId, payload) => {
+    if (!convId || groupUpdating) return false;
+    setGroupUpdating(true);
+    try {
+      const token = await getToken();
+      if (!token) return false;
+      const res = await fetch(`${API_BASE_URL}/conversations/${convId}/update/`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error('Update failed');
+      const updated = await res.json();
+      setConversations(prev =>
+        prev.map(c =>
+          c.id === convId
+            ? { ...c, name: updated.name, participants: updated.participants }
+            : c
+        )
+      );
+      setSelectedConv(prev =>
+        prev?.id === convId
+          ? { ...prev, name: updated.name, participants: updated.participants }
+          : prev
+      );
+      return true;
+    } catch {
+      alert('Failed to update group.');
+      return false;
+    } finally {
+      setGroupUpdating(false);
+    }
+  }, [getToken, groupUpdating, setConversations]);
+
   const toggleDirect = (id) => setDirectSelected([id]);
   const toggleGroup = (id) => setGroupSelected(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
 
@@ -862,6 +1049,10 @@ const ChatPage = () => {
   );
   const filteredForGroup = employees.filter(e => e.is_active !== false && e.username.toLowerCase().includes(groupSearch.toLowerCase()));
   const filteredForDirect = employees.filter(e => e.is_active !== false && e.username.toLowerCase().includes(directSearch.toLowerCase()));
+  const existingGroupMemberIds = new Set((selectedConv?.participants || []).map(p => p.id));
+  const filteredForAddMembers = employees.filter(
+    e => e.is_active !== false && !existingGroupMemberIds.has(e.id) && e.username.toLowerCase().includes(addMembersSearch.toLowerCase())
+  );
   const currentMessages = selectedConv ? messages[selectedConv.id] || [] : [];
   const convName = selectedConv ? getConversationName(selectedConv, user) : '';
   const isGroup = selectedConv?.type === 'GROUP';
@@ -987,16 +1178,90 @@ const ChatPage = () => {
                     })()}
                   </p>
                 </div>
-                <div className="flex gap-1">
+                <div className="flex gap-1 relative" ref={headerMenuRef}>
                   {isGroup && (
                     <button onClick={() => setShowGroupInfo(v => !v)} title="Group Info"
                       className={`p-2 rounded-xl transition ${showGroupInfo ? 'bg-indigo-50 text-indigo-500' : 'text-slate-400 hover:bg-slate-100 hover:text-indigo-500'}`}>
                       <Info size={17} />
                     </button>
                   )}
-                  <button className="p-2 rounded-xl text-slate-400 hover:bg-slate-100 hover:text-indigo-500 transition">
+                  <button
+                    type="button"
+                    aria-label="Conversation options"
+                    title="More options"
+                    onClick={() => setShowHeaderMenu(v => !v)}
+                    className={`p-2 rounded-xl transition ${showHeaderMenu ? 'bg-indigo-50 text-indigo-500' : 'text-slate-400 hover:bg-slate-100 hover:text-indigo-500'}`}
+                  >
                     <MoreVertical size={17} />
                   </button>
+                  {showHeaderMenu && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 top-full mt-1.5 w-48 bg-white rounded-xl shadow-xl border border-slate-100 py-1.5 z-50"
+                    >
+                      {isGroup && (
+                        <>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => { setShowGroupInfo(v => !v); setShowHeaderMenu(false); }}
+                            className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 transition text-left"
+                          >
+                            <Info size={14} />
+                            <span>{showGroupInfo ? 'Hide Group Info' : 'Group Info'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setEditGroupNameValue(selectedConv.name || '');
+                              setShowEditGroupName(true);
+                              setShowHeaderMenu(false);
+                            }}
+                            className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 transition text-left"
+                          >
+                            <Pencil size={14} />
+                            <span>Edit Group Name</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setAddMembersSelected([]);
+                              setAddMembersSearch('');
+                              setShowAddMembers(true);
+                              setShowHeaderMenu(false);
+                            }}
+                            className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 transition text-left"
+                          >
+                            <UserPlus size={14} />
+                            <span>Add Members</span>
+                          </button>
+                          <div className="my-1 border-t border-slate-100" />
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => { loadMessages(selectedConv.id); setShowHeaderMenu(false); }}
+                        className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 transition text-left"
+                      >
+                        <RefreshCw size={14} />
+                        <span>Refresh Messages</span>
+                      </button>
+                      {!isGroup && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => { handleBackToSidebar(); setShowHeaderMenu(false); }}
+                          className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition text-left"
+                        >
+                          <X size={14} />
+                          <span>Close Chat</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1132,7 +1397,19 @@ const ChatPage = () => {
                 {/* Group Info Panel — desktop */}
                 {isGroup && showGroupInfo && (
                   <div className="hidden lg:block">
-                    <GroupInfoPanel conv={selectedConv} currentUser={user} onClose={() => setShowGroupInfo(false)} />
+                    <GroupInfoPanel
+                      conv={selectedConv}
+                      currentUser={user}
+                      onClose={() => setShowGroupInfo(false)}
+                      updatingGroup={groupUpdating}
+                      onUpdateGroupName={(name) => handleUpdateGroup(selectedConv.id, { name })}
+                      onOpenAddMembers={() => {
+                        setAddMembersSelected([]);
+                        setAddMembersSearch('');
+                        setShowAddMembers(true);
+                      }}
+                      onRemoveMember={(memberId) => handleUpdateGroup(selectedConv.id, { remove_user_ids: [memberId] })}
+                    />
                   </div>
                 )}
 
@@ -1140,7 +1417,19 @@ const ChatPage = () => {
                 {isGroup && showGroupInfo && (
                   <div className="lg:hidden fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-sm flex justify-end" onClick={() => setShowGroupInfo(false)}>
                     <div className="w-72 max-w-[90vw] bg-white h-full overflow-y-auto shadow-xl" onClick={e => e.stopPropagation()}>
-                      <GroupInfoPanel conv={selectedConv} currentUser={user} onClose={() => setShowGroupInfo(false)} />
+                      <GroupInfoPanel
+                        conv={selectedConv}
+                        currentUser={user}
+                        onClose={() => setShowGroupInfo(false)}
+                        updatingGroup={groupUpdating}
+                        onUpdateGroupName={(name) => handleUpdateGroup(selectedConv.id, { name })}
+                        onOpenAddMembers={() => {
+                          setAddMembersSelected([]);
+                          setAddMembersSearch('');
+                          setShowAddMembers(true);
+                        }}
+                        onRemoveMember={(memberId) => handleUpdateGroup(selectedConv.id, { remove_user_ids: [memberId] })}
+                      />
                     </div>
                   </div>
                 )}
@@ -1282,6 +1571,72 @@ const ChatPage = () => {
             ${groupName.trim() && groupSelected.length > 0 && !groupSaving ? 'bg-gradient-to-br from-indigo-500 to-indigo-600 text-white shadow-md shadow-indigo-200 hover:from-indigo-600 hover:to-indigo-700 cursor-pointer' : 'bg-slate-100 text-slate-400 cursor-not-allowed'}`}>
           {groupSaving ? <Loader2 size={14} className="animate-spin" /> : <Users size={14} />}
           {groupSaving ? 'Creating...' : 'Create Group'}
+        </button>
+      </Modal>
+
+      {/* Edit Group Name Modal */}
+      <Modal open={showEditGroupName} onClose={() => setShowEditGroupName(false)} title="Edit Group Name">
+        <div>
+          <label className="text-xs font-medium text-slate-600 mb-1.5 block">Group Name</label>
+          <input
+            type="text"
+            value={editGroupNameValue}
+            onChange={(e) => setEditGroupNameValue(e.target.value)}
+            onKeyDown={async (e) => {
+              if (e.key === 'Enter' && editGroupNameValue.trim() && selectedConv) {
+                const ok = await handleUpdateGroup(selectedConv.id, { name: editGroupNameValue.trim() });
+                if (ok) setShowEditGroupName(false);
+              }
+            }}
+            placeholder="Enter group name..."
+            autoFocus
+            className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-200 bg-slate-50 text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 transition"
+          />
+        </div>
+        <button
+          type="button"
+          disabled={!editGroupNameValue.trim() || groupUpdating}
+          onClick={async () => {
+            if (!selectedConv) return;
+            const ok = await handleUpdateGroup(selectedConv.id, { name: editGroupNameValue.trim() });
+            if (ok) setShowEditGroupName(false);
+          }}
+          className={`w-full py-2.5 text-sm rounded-xl font-semibold flex items-center justify-center gap-2 transition border-none
+            ${editGroupNameValue.trim() && !groupUpdating ? 'bg-gradient-to-br from-indigo-500 to-indigo-600 text-white shadow-md shadow-indigo-200 hover:from-indigo-600 hover:to-indigo-700 cursor-pointer' : 'bg-slate-100 text-slate-400 cursor-not-allowed'}`}
+        >
+          {groupUpdating ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+          {groupUpdating ? 'Saving...' : 'Save Name'}
+        </button>
+      </Modal>
+
+      {/* Add Members Modal */}
+      <Modal open={showAddMembers} onClose={() => { setShowAddMembers(false); setAddMembersSelected([]); setAddMembersSearch(''); }} title="Add Group Members">
+        <EmployeePicker
+          employees={filteredForAddMembers}
+          selected={addMembersSelected}
+          onToggle={(id) => setAddMembersSelected(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])}
+          search={addMembersSearch}
+          onSearch={setAddMembersSearch}
+          single={false}
+          empLoading={empLoading}
+        />
+        <button
+          type="button"
+          disabled={addMembersSelected.length === 0 || groupUpdating}
+          onClick={async () => {
+            if (!selectedConv) return;
+            const ok = await handleUpdateGroup(selectedConv.id, { add_user_ids: addMembersSelected });
+            if (ok) {
+              setShowAddMembers(false);
+              setAddMembersSelected([]);
+              setAddMembersSearch('');
+            }
+          }}
+          className={`w-full py-2.5 text-sm rounded-xl font-semibold flex items-center justify-center gap-2 transition border-none
+            ${addMembersSelected.length > 0 && !groupUpdating ? 'bg-gradient-to-br from-indigo-500 to-indigo-600 text-white shadow-md shadow-indigo-200 hover:from-indigo-600 hover:to-indigo-700 cursor-pointer' : 'bg-slate-100 text-slate-400 cursor-not-allowed'}`}
+        >
+          {groupUpdating ? <Loader2 size={14} className="animate-spin" /> : <UserPlus size={14} />}
+          {groupUpdating ? 'Adding...' : 'Add Selected Members'}
         </button>
       </Modal>
     </>
