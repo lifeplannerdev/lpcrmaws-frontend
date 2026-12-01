@@ -271,7 +271,7 @@ export default function ProcessingStudentsPage() {
       "Email": student.email,
       "Parent Contact": student.parent_contact,
       "Program Applied": student.program_applied,
-      "University": student.university,
+      "University/College/Heim/Pflege": student.university,
       "Intake": student.intake,
       "Date of Registration": student.date_of_registration,
       "Category": student.category,
@@ -670,7 +670,7 @@ function SpreadsheetView({ students, dynamicFields, handleUpdateField, staffList
     { key: 'email', label: 'Email' },
     { key: 'parent_contact', label: 'Parent Contact' },
     { key: 'program_applied', label: 'Program Applied' },
-    { key: 'university', label: 'University' },
+    { key: 'university', label: 'University/College/Heim/Pflege' },
     { key: 'intake', label: 'Intake' },
     { key: 'date_of_registration', label: 'Reg Date' },
     { key: 'category', label: 'Category' },
@@ -998,7 +998,7 @@ function StudentModal({ student, dynamicFields, staffList, sourceStaffList, inta
     enrollment_process_status: 'Pending', application_documents_status: 'Pending',
     application_status: '', offer_letter_status: '', 
     visa_appointment_date: '', visa_documentation: 'Pending', visa_results: '',
-    category: 'All Students', assigned_to: '', source: '',
+    category: 'All Students', assigned_to: '', source: '', source_type: '',
     processing_fee_amount: '', processing_fee_paid: '', processing_fee_status: 'PENDING', processing_fee_applicable: false,
     fee_admission_amount: '', fee_admission_paid: '', fee_admission_status: 'PENDING', fee_admission_applicable: false,
     fee_language_amount: '', fee_language_paid: '', fee_language_status: 'PENDING', fee_language_applicable: false,
@@ -1195,7 +1195,8 @@ function StudentModal({ student, dynamicFields, staffList, sourceStaffList, inta
       setFormData({
         ...student,
         assigned_to: student.assigned_to || '',
-        source: student.source || ''
+        source: student.source || '',
+        source_type: student.source_type || ''
       });
       setDynamicData(student.dynamic_data || {});
       fetchTimeline();
@@ -1341,6 +1342,24 @@ function StudentModal({ student, dynamicFields, staffList, sourceStaffList, inta
     setFormData(prev => ({ ...prev, [name]: type === 'checkbox' ? checked : value }));
   };
 
+  const handleSourceChange = (e) => {
+    const val = e.target.value;
+    if (!val) {
+      setFormData(prev => ({ ...prev, source: '', source_type: '' }));
+      return;
+    }
+    if (val.includes(':')) {
+      const [sourceId, sourceType] = val.split(':');
+      setFormData(prev => ({ ...prev, source: sourceId, source_type: sourceType }));
+    } else {
+      setFormData(prev => ({ ...prev, source: val, source_type: '' }));
+    }
+  };
+
+  const selectedSourceOption = formData.source
+    ? (formData.source_type ? `${formData.source}:${formData.source_type}` : String(formData.source))
+    : '';
+
   const handleDynamicChange = (e, fieldName) => {
     setDynamicData(prev => ({ ...prev, [fieldName]: e.target.value }));
   };
@@ -1351,7 +1370,12 @@ function StudentModal({ student, dynamicFields, staffList, sourceStaffList, inta
     try {
       const payload = { ...formData, dynamic_data: dynamicData };
       if (!payload.assigned_to) payload.assigned_to = null;
-      if (!payload.source) payload.source = null;
+      if (!payload.source) {
+        payload.source = null;
+        payload.source_type = null;
+      } else if (!payload.source_type) {
+        payload.source_type = null;
+      }
       [
         'processing_fee_amount', 'processing_fee_paid',
         'fee_admission_amount', 'fee_admission_paid',
@@ -1472,7 +1496,7 @@ function StudentModal({ student, dynamicFields, staffList, sourceStaffList, inta
                 <input name="program_applied" value={formData.program_applied || ''} onChange={handleChange} className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 placeholder-gray-400 hover:border-gray-300 focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 outline-none transition-all" />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">University</label>
+                <label className="block text-sm font-medium text-gray-700 mb-1">University/College/Heim/Pflege</label>
                 <input name="university" value={formData.university || ''} onChange={handleChange} className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 placeholder-gray-400 hover:border-gray-300 focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 outline-none transition-all" />
               </div>
               <div>
@@ -1523,11 +1547,14 @@ function StudentModal({ student, dynamicFields, staffList, sourceStaffList, inta
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Source</label>
-                <select name="source" value={formData.source} onChange={handleChange} className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 placeholder-gray-400 hover:border-gray-300 focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 outline-none transition-all bg-white">
+                <select name="source" value={selectedSourceOption} onChange={handleSourceChange} className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm text-gray-800 placeholder-gray-400 hover:border-gray-300 focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 outline-none transition-all bg-white">
                   <option value="">None</option>
-                  {sourceStaffList?.map(staff => (
-                    <option key={staff.id} value={staff.id}>{staff.name}</option>
-                  ))}
+                  {sourceStaffList?.map(staff => {
+                    const optVal = staff.option_key || (staff.source_type ? `${staff.id}:${staff.source_type}` : String(staff.id));
+                    return (
+                      <option key={optVal} value={optVal}>{staff.name}</option>
+                    );
+                  })}
                 </select>
               </div>
               <div>
