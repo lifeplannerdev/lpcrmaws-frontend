@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({
   listItems: vi.fn(),
   createItem: vi.fn(),
   updateItem: vi.fn(),
+  listCases: vi.fn(),
 }));
 const authFetch = vi.hoisted(() => vi.fn());
 const perms = vi.hoisted(() => ({ manage: false }));
@@ -187,8 +188,10 @@ describe('Handover Register tab', () => {
     api.listItems.mockResolvedValue({ count: 0, next: null, results: [] });
     const user = userEvent.setup();
     renderPage();
+    api.listCases.mockResolvedValue({ count: 0, next: null, results: [] });
     await user.click(screen.getByRole('tab', { name: /Cases/i }));
-    expect(screen.getByTestId('cases-placeholder')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Handover cases/i })).toBeInTheDocument();
+    expect(api.listCases).toHaveBeenCalledWith({});
   });
   describe('stale responses and error surfacing', () => {
     const deferred = () => {

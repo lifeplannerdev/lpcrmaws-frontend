@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { useApi } from '../../context/ApiContext';
 import { useHandoverApi } from '../../hooks/useHandoverApi';
+import ModalShell from './ModalShell';
+import Field from './FormField';
+import { splitServerErrors } from './serverErrors';
 import {
   ITEM_TYPES,
   TYPE_ORDER,
@@ -90,26 +93,8 @@ const toFormData = (payload, file) => {
   return fd;
 };
 
-function Field({ id, label, error, hint, children, required }) {
-  const describedBy = error ? `${id}-error` : hint ? `${id}-hint` : undefined;
-  return (
-    <div>
-      <label htmlFor={id} className="block text-sm font-medium text-gray-800 mb-1">
-        {label}
-        {required && <span className="text-red-600" aria-hidden="true"> *</span>}
-      </label>
-      {children(describedBy)}
-      {hint && !error && (
-        <p id={`${id}-hint`} className="mt-1 text-xs text-gray-500">{hint}</p>
-      )}
-      {error && (
-        <p id={`${id}-error`} role="alert" className="mt-1 text-sm text-red-700">{error}</p>
-      )}
-    </div>
-  );
-}
-
-export default function ItemFormModal({ open, onClose, holder, item, onSaved }) {
+// `caseId` switches to add-to-case mode: the item is created through the case (held by the leaver).
+export default function ItemFormModal({ open, onClose, holder, item, onSaved, caseId }) {
   const { authFetch, apiBaseUrl } = useApi();
   const api = useHandoverApi();
   const editing = !!item;
@@ -126,26 +111,16 @@ export default function ItemFormModal({ open, onClose, holder, item, onSaved }) 
   // Reset when opened.
   useEffect(() => {
     if (!open) return;
-    setForm(item ? fromItem(item) : EMPTY);
+    setForm(item ? fromItem(item) : caseId ? { ...EMPTY, item_type: 'FILE' } : EMPTY);
     setFile(null);
     setErrors({});
     setFormError('');
     setSaving(false);
-  }, [open, item]);
+  }, [open, item, caseId]);
 
   useEffect(() => {
     if (open) titleRef.current?.focus();
   }, [open]);
-
-  // Escape closes.
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKey = (e) => {
-      if (e.key === 'Escape' && !saving) onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [open, onClose, saving]);
 
   // Pickers: only title/username/name/serial are read, never secrets.
   const needsCredential = open && (form.item_type === 'LOGIN' || form.item_type === 'MAILBOX');
@@ -203,6 +178,8 @@ export default function ItemFormModal({ open, onClose, holder, item, onSaved }) 
           item.id,
           useFile ? toFormData(payload, file) : payload,
         );
+      } else if (caseId) {
+        saved = await api.addItemToCase(caseId, useFile ? toFormData(payload, file) : payload);
       } else {
         const body = { holder: holder.id, ...payload };
         saved = await api.createItem(
@@ -212,22 +189,10 @@ export default function ItemFormModal({ open, onClose, holder, item, onSaved }) 
       onSaved?.(saved);
       onClose();
     } catch (err) {
-      const data = err?.data;
-      if (data && typeof data === 'object' && !Array.isArray(data)) {
-        const { detail, non_field_errors: nonField, ...fields } = data;
-        setErrors(fields);
-        const shown = [...RENDERED_FIELDS.base, ...(RENDERED_FIELDS[form.item_type] || [])];
-        const messages = [];
-        if (detail) messages.push([].concat(detail).join(' '));
-        if (nonField) messages.push([].concat(nonField).join(' '));
-        Object.entries(fields).forEach(([key, value]) => {
-          if (!shown.includes(key)) messages.push(`${key}: ${[].concat(value).join(' ')}`);
-        });
-        if (messages.length) setFormError(messages.join(' '));
-        else if (!Object.keys(fields).length) setFormError(err.message || 'Could not save the item.');
-      } else {
-        setFormError(err?.message || 'Could not save the item.');
-      }
+      const shown = [...RENDERED_FIELDS.base, ...(RENDERED_FIELDS[form.item_type] || [])];
+      const { fields, message } = splitServerErrors(err, shown, 'Could not save the item.');
+      setErrors(fields);
+      setFormError(message);
     } finally {
       setSaving(false);
     }
@@ -236,260 +201,237 @@ export default function ItemFormModal({ open, onClose, holder, item, onSaved }) 
   const type = form.item_type;
   const typeLabel = ITEM_TYPES[type]?.label || 'Item';
 
+  const title = editing ? `Edit ${typeLabel.toLowerCase()}` : caseId ? 'Add to this case' : 'Add item';
+
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-gray-900/50 p-0 sm:p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !saving) onClose();
-      }}
+    <ModalShell
+      titleId="item-form-title"
+      title={title}
+      subtitle={holder?.name ? `Held by ${holder.name}` : undefined}
+      onClose={onClose}
+      busy={saving}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="item-form-title"
-        className="bg-white w-full sm:max-w-lg max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl shadow-xl"
-      >
-        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-gray-100">
-          <div className="min-w-0">
-            <h2 id="item-form-title" className="text-lg font-semibold text-gray-900">
-              {editing ? `Edit ${typeLabel.toLowerCase()}` : 'Add item'}
-            </h2>
-            {holder?.name && (
-              <p className="text-sm text-gray-500 truncate">Held by {holder.name}</p>
-            )}
+      <form onSubmit={handleSubmit} noValidate className="px-5 py-4 space-y-4">
+        {formError && (
+          <div role="alert" className="text-sm text-red-800 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+            {formError}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="p-2.5 -mr-2 min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-gray-500 hover:bg-gray-100 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          >
-            <X size={18} aria-hidden="true" />
-          </button>
-        </div>
+        )}
 
-        <form onSubmit={handleSubmit} noValidate className="px-5 py-4 space-y-4">
-          {formError && (
-            <div role="alert" className="text-sm text-red-800 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
-              {formError}
-            </div>
-          )}
-
-          <Field id="item-type" label="Item type" error={fieldError('item_type')}>
-            {(d) => (
-              <select
-                id="item-type"
-                value={type}
-                onChange={set('item_type')}
-                disabled={editing}
-                aria-describedby={d}
-                className={inputClass}
-              >
-                {TYPE_ORDER.map((t) => (
-                  <option key={t} value={t}>{ITEM_TYPES[t].label}</option>
-                ))}
-              </select>
-            )}
-          </Field>
-
-          <Field id="item-title" label="Title" required error={fieldError('title')}>
-            {(d) => (
-              <input
-                id="item-title"
-                ref={titleRef}
-                type="text"
-                value={form.title}
-                onChange={set('title')}
-                aria-describedby={d}
-                aria-invalid={!!errors.title}
-                className={inputClass}
-              />
-            )}
-          </Field>
-
-          {(type === 'LOGIN' || type === 'MAILBOX') && (
-            <Field
-              id="item-credential"
-              label="Vault entry"
-              error={fieldError('credential')}
-              hint="Only the title and username are shown. Passwords stay in the vault."
+        <Field id="item-type" label="Item type" error={fieldError('item_type')}>
+          {(d) => (
+            <select
+              id="item-type"
+              value={type}
+              onChange={set('item_type')}
+              disabled={editing}
+              aria-describedby={d}
+              className={inputClass}
             >
-              {(d) =>
-                credentials === false ? (
-                  <input
-                    id="item-credential"
-                    type="number"
-                    min="1"
-                    value={form.credential}
-                    onChange={set('credential')}
-                    aria-describedby={d}
-                    placeholder="Vault entry ID"
-                    className={inputClass}
-                  />
-                ) : (
-                  <select
-                    id="item-credential"
-                    value={form.credential}
-                    onChange={set('credential')}
-                    aria-describedby={d}
-                    className={inputClass}
-                  >
-                    <option value="">
-                      {credentials === null ? 'Loading vault entries...' : 'No vault entry'}
+              {TYPE_ORDER.map((t) => (
+                <option key={t} value={t}>{ITEM_TYPES[t].label}</option>
+              ))}
+            </select>
+          )}
+        </Field>
+
+        <Field id="item-title" label="Title" required error={fieldError('title')}>
+          {(d) => (
+            <input
+              id="item-title"
+              ref={titleRef}
+              type="text"
+              value={form.title}
+              onChange={set('title')}
+              aria-describedby={d}
+              aria-invalid={!!errors.title}
+              className={inputClass}
+            />
+          )}
+        </Field>
+
+        {(type === 'LOGIN' || type === 'MAILBOX') && (
+          <Field
+            id="item-credential"
+            label="Vault entry"
+            error={fieldError('credential')}
+            hint="Only the title and username are shown. Passwords stay in the vault."
+          >
+            {(d) =>
+              credentials === false ? (
+                <input
+                  id="item-credential"
+                  type="number"
+                  min="1"
+                  value={form.credential}
+                  onChange={set('credential')}
+                  aria-describedby={d}
+                  placeholder="Vault entry ID"
+                  className={inputClass}
+                />
+              ) : (
+                <select
+                  id="item-credential"
+                  value={form.credential}
+                  onChange={set('credential')}
+                  aria-describedby={d}
+                  className={inputClass}
+                >
+                  <option value="">
+                    {credentials === null ? 'Loading vault entries...' : 'No vault entry'}
+                  </option>
+                  {(credentials || []).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {[c.title, c.username].filter(Boolean).join(' / ')}
                     </option>
-                    {(credentials || []).map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {[c.title, c.username].filter(Boolean).join(' / ')}
-                      </option>
-                    ))}
-                  </select>
-                )
-              }
-            </Field>
-          )}
+                  ))}
+                </select>
+              )
+            }
+          </Field>
+        )}
 
-          {type === 'PHONE' && (
-            <>
-              <Field id="item-phone" label="Phone number" error={fieldError('phone_number')}>
-                {(d) => (
-                  <input
-                    id="item-phone"
-                    type="tel"
-                    value={form.phone_number}
-                    onChange={set('phone_number')}
-                    aria-describedby={d}
-                    aria-invalid={!!errors.phone_number}
-                    className={inputClass}
-                  />
-                )}
-              </Field>
-              <Field id="item-phone-kind" label="Phone kind" error={fieldError('phone_kind')}>
-                {(d) => (
-                  <select
-                    id="item-phone-kind"
-                    value={form.phone_kind}
-                    onChange={set('phone_kind')}
-                    aria-describedby={d}
-                    className={inputClass}
-                  >
-                    {PHONE_KINDS.map((k) => (
-                      <option key={k.value} value={k.value}>{k.label}</option>
-                    ))}
-                  </select>
-                )}
-              </Field>
-              <Field id="item-voxbay" label="Voxbay reference" error={fieldError('voxbay_ref')} hint="Optional.">
-                {(d) => (
-                  <input
-                    id="item-voxbay"
-                    type="text"
-                    value={form.voxbay_ref}
-                    onChange={set('voxbay_ref')}
-                    aria-describedby={d}
-                    className={inputClass}
-                  />
-                )}
-              </Field>
-            </>
-          )}
-
-          {type === 'DEVICE' && (
-            <Field id="item-asset" label="Asset" error={fieldError('asset')}>
-              {(d) =>
-                assets === false ? (
-                  <input
-                    id="item-asset"
-                    type="number"
-                    min="1"
-                    value={form.asset}
-                    onChange={set('asset')}
-                    aria-describedby={d}
-                    placeholder="Asset ID"
-                    className={inputClass}
-                  />
-                ) : (
-                  <select
-                    id="item-asset"
-                    value={form.asset}
-                    onChange={set('asset')}
-                    aria-describedby={d}
-                    className={inputClass}
-                  >
-                    <option value="">
-                      {assets === null ? 'Loading assets...' : 'No asset'}
-                    </option>
-                    {(assets || []).map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {[a.name, a.serial_number].filter(Boolean).join(' / ')}
-                      </option>
-                    ))}
-                  </select>
-                )
-              }
-            </Field>
-          )}
-
-          {type === 'LINK' && (
-            <Field id="item-url" label="Link" required error={fieldError('url')}>
+        {type === 'PHONE' && (
+          <>
+            <Field id="item-phone" label="Phone number" error={fieldError('phone_number')}>
               {(d) => (
                 <input
-                  id="item-url"
-                  type="url"
-                  value={form.url}
-                  onChange={set('url')}
+                  id="item-phone"
+                  type="tel"
+                  value={form.phone_number}
+                  onChange={set('phone_number')}
                   aria-describedby={d}
-                  aria-invalid={!!errors.url}
-                  placeholder="https://"
+                  aria-invalid={!!errors.phone_number}
                   className={inputClass}
                 />
               )}
             </Field>
-          )}
-
-          {type === 'FILE' && (
-            <Field
-              id="item-file"
-              label="File"
-              required={!editing}
-              error={fieldError('file')}
-              hint={editing ? 'Choose a file only if you want to replace the current one.' : undefined}
-            >
+            <Field id="item-phone-kind" label="Phone kind" error={fieldError('phone_kind')}>
+              {(d) => (
+                <select
+                  id="item-phone-kind"
+                  value={form.phone_kind}
+                  onChange={set('phone_kind')}
+                  aria-describedby={d}
+                  className={inputClass}
+                >
+                  {PHONE_KINDS.map((k) => (
+                    <option key={k.value} value={k.value}>{k.label}</option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field id="item-voxbay" label="Voxbay reference" error={fieldError('voxbay_ref')} hint="Optional.">
               {(d) => (
                 <input
-                  id="item-file"
-                  type="file"
-                  onChange={(e) => setFile(e.target.files?.[0] || null)}
+                  id="item-voxbay"
+                  type="text"
+                  value={form.voxbay_ref}
+                  onChange={set('voxbay_ref')}
                   aria-describedby={d}
-                  className="block w-full text-sm text-gray-700 file:mr-3 file:px-3 file:py-2 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-medium"
+                  className={inputClass}
                 />
               )}
             </Field>
-          )}
+          </>
+        )}
 
-          <Field id="item-details" label="Details" error={fieldError('details')} hint="Notes the next person needs.">
+        {type === 'DEVICE' && (
+          <Field id="item-asset" label="Asset" error={fieldError('asset')}>
+            {(d) =>
+              assets === false ? (
+                <input
+                  id="item-asset"
+                  type="number"
+                  min="1"
+                  value={form.asset}
+                  onChange={set('asset')}
+                  aria-describedby={d}
+                  placeholder="Asset ID"
+                  className={inputClass}
+                />
+              ) : (
+                <select
+                  id="item-asset"
+                  value={form.asset}
+                  onChange={set('asset')}
+                  aria-describedby={d}
+                  className={inputClass}
+                >
+                  <option value="">
+                    {assets === null ? 'Loading assets...' : 'No asset'}
+                  </option>
+                  {(assets || []).map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {[a.name, a.serial_number].filter(Boolean).join(' / ')}
+                    </option>
+                  ))}
+                </select>
+              )
+            }
+          </Field>
+        )}
+
+        {type === 'LINK' && (
+          <Field id="item-url" label="Link" required error={fieldError('url')}>
             {(d) => (
-              <textarea
-                id="item-details"
-                rows={3}
-                value={form.details}
-                onChange={set('details')}
+              <input
+                id="item-url"
+                type="url"
+                value={form.url}
+                onChange={set('url')}
                 aria-describedby={d}
+                aria-invalid={!!errors.url}
+                placeholder="https://"
                 className={inputClass}
               />
             )}
           </Field>
+        )}
 
-          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
-            <button type="button" onClick={onClose} className={secondaryButtonClass}>
-              Cancel
-            </button>
-            <button type="submit" disabled={saving} className={primaryButtonClass}>
-              {saving && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
-              {saving ? 'Saving...' : 'Save item'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        {type === 'FILE' && (
+          <Field
+            id="item-file"
+            label="File"
+            required={!editing}
+            error={fieldError('file')}
+            hint={editing ? 'Choose a file only if you want to replace the current one.' : undefined}
+          >
+            {(d) => (
+              <input
+                id="item-file"
+                type="file"
+                onChange={(e) => setFile(e.target.files?.[0] || null)}
+                aria-describedby={d}
+                className="block w-full text-sm text-gray-700 file:mr-3 file:px-3 file:py-2 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-medium"
+              />
+            )}
+          </Field>
+        )}
+
+        <Field id="item-details" label="Details" error={fieldError('details')} hint="Notes the next person needs.">
+          {(d) => (
+            <textarea
+              id="item-details"
+              rows={3}
+              value={form.details}
+              onChange={set('details')}
+              aria-describedby={d}
+              className={inputClass}
+            />
+          )}
+        </Field>
+
+        <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
+          <button type="button" onClick={onClose} className={secondaryButtonClass}>
+            Cancel
+          </button>
+          <button type="submit" disabled={saving} className={primaryButtonClass}>
+            {saving && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
+            {saving ? 'Saving...' : 'Save item'}
+          </button>
+        </div>
+      </form>
+    </ModalShell>
   );
 }

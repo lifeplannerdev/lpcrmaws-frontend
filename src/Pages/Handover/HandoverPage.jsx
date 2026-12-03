@@ -3,20 +3,12 @@ import { useSearchParams } from 'react-router-dom';
 import { ArrowRightLeft } from 'lucide-react';
 import Navbar from '../../Components/layouts/Navbar';
 import RegisterTab from '../../Components/handover/RegisterTab';
+import CasesTab from '../../Components/handover/CasesTab';
 
 const TABS = [
   { id: 'register', label: 'Register' },
   { id: 'cases', label: 'Cases' },
 ];
-
-// Task 8 replaces this placeholder with the cases list.
-function CasesTabPlaceholder() {
-  return (
-    <div data-testid="cases-placeholder" className="bg-white rounded-xl border border-gray-100 p-12 text-center text-gray-500">
-      Handover cases are coming soon.
-    </div>
-  );
-}
 
 export default function HandoverPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -65,7 +57,7 @@ export default function HandoverPage() {
         </div>
 
         <div role="tabpanel" id={`handover-panel-${tab}`} aria-labelledby={`handover-tab-${tab}`}>
-          {tab === 'register' ? <RegisterTab /> : <CasesTabPlaceholder />}
+          {tab === 'register' ? <RegisterTab /> : <CasesTab />}
         </div>
       </main>
     </div>

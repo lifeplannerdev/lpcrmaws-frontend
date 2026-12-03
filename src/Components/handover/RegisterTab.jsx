@@ -6,9 +6,7 @@ import { useHandoverApi } from '../../hooks/useHandoverApi';
 import ItemRow from './ItemRow';
 import ItemFormModal from './ItemFormModal';
 import { ITEM_TYPES, TYPE_ORDER, inputClass, primaryButtonClass, secondaryButtonClass } from './itemTypes';
-
-const personName = (s) =>
-  `${s.first_name || ''} ${s.last_name || ''}`.trim() || s.name || s.username || `User ${s.id}`;
+import { fetchActiveStaff, personName } from './staff';
 
 export default function RegisterTab() {
   const { authFetch, apiBaseUrl } = useApi();
@@ -48,13 +46,9 @@ export default function RegisterTab() {
     const req = ++peopleReq.current;
     setPeopleState('loading');
     try {
-      const qs = new URLSearchParams({ status: 'active', page_size: '50' });
-      if (debounced) qs.set('search', debounced);
-      const res = await authFetch(`${apiBaseUrl}/staff/?${qs.toString()}`);
-      if (!res.ok) throw new Error('failed');
-      const data = await res.json();
+      const list = await fetchActiveStaff(authFetch, apiBaseUrl, { search: debounced });
       if (req !== peopleReq.current) return;
-      setPeople(Array.isArray(data) ? data : data.results || []);
+      setPeople(list);
       setPeopleState('ready');
     } catch {
       if (req === peopleReq.current) setPeopleState('error');
