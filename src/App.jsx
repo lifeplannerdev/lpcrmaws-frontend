@@ -38,6 +38,8 @@ import AssetManagementPage from "./Pages/AssetManagementPage.jsx";
 import FeesManagementPage from "./Pages/FeesManagementPage.jsx";
 import RoleManagementPage from "./Pages/RoleManagementPage.jsx";
 import CredentialsVault from "./Pages/CredentialsVault.jsx";
+import HandoverPage from "./Pages/Handover/HandoverPage.jsx";
+import HandoverCasePage from "./Pages/Handover/HandoverCasePage.jsx";
 import ProcessingStudentsPage from "./Pages/ProcessingStudentsPage.jsx";
 import AssignedProgramsStudentsPage from "./Pages/AssignedProgramsStudentsPage.jsx";
 import MailControlCenter from './Pages/MailCenter/MailControlCenter.jsx';
@@ -184,6 +186,8 @@ export default function App() {
         <Route path="/accounts/global-fees" element={<PermissionRoute permissions={['fees:accounts']}><GlobalFeesPage /></PermissionRoute>} />
         <Route path="/fees/accounts" element={<Navigate to="/accounts/global-fees" replace />} />
         <Route path="/roles" element={<PermissionRoute permissions={['staff:edit_any', 'staff:edit_tenant']}><RoleManagementPage /></PermissionRoute>} />
+        <Route path="/handover" element={<PermissionRoute permissions={['handover:view_own', 'handover:view_all', 'handover:manage']}><HandoverPage /></PermissionRoute>} />
+        <Route path="/handover/cases/:caseId" element={<PermissionRoute permissions={['handover:view_own', 'handover:view_all', 'handover:manage']}><HandoverCasePage /></PermissionRoute>} />
         <Route path="/credentials" element={<PermissionRoute resources={['credentials']}><CredentialsVault /></PermissionRoute>} />
         <Route path="/programs" element={<PermissionRoute permissions={['programs:view', 'programs:manage']}><ProgramsPage /></PermissionRoute>} />
         <Route path="/voxbay-ai" element={<PermissionRoute permissions={['voxbay_ai:admin', 'voxbay_ai:read_own']}><VoxbayAIPage /></PermissionRoute>} />

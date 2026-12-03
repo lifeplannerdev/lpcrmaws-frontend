@@ -22,7 +22,8 @@ import {
   Building2,
   Layers,
   Receipt,
-  FileSpreadsheet
+  FileSpreadsheet,
+  ArrowRightLeft
 } from "lucide-react";
 
 export const masterNavigation = [
@@ -55,6 +56,7 @@ export const masterNavigation = [
     { id: "penaltyLibrary", label: "Penalty Library", icon: ShieldAlert, path: "/hr/penalty-library", requiredResource: "penalties", category: "hr", description: "Manage penalty types and default amounts" },
   { id: "assets", label: "Assets", icon: Monitor, path: "/hr/assets", requiredResource: "assets", category: "hr", description: "Company equipment, devices & resources" },
   { id: "documents", label: "Document Registry", icon: FileText, path: "/hr/documents", requiredPermissions: ["license:admin"], category: "hr", description: "Company licenses, documents & expiries" },
+  { id: "handover", label: "Handover", icon: ArrowRightLeft, path: "/handover", requiredPermissions: ["handover:view_own", "handover:view_all", "handover:manage"], category: "hr", description: "Employee responsibilities register & handover cases" },
 
   // ── Tasks & Collaboration ──
   { id: "myTasks", label: "My Tasks", icon: ListTodo, path: "/mytasks", requiredResource: "tasks", requiredSpecificPermission: "tasks:read_own", category: "tasks", description: "Personal assignments & to-dos" },
