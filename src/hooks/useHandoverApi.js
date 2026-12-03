@@ -25,7 +25,7 @@ export function useHandoverApi() {
   const { authFetch, apiBaseUrl } = useApi();
 
   return useMemo(() => {
-    const base = `${apiBaseUrl}/api/handover`;
+    const base = `${apiBaseUrl}/handover`;
 
     const request = async (path, { method = 'GET', body } = {}) => {
       const options = { method };
