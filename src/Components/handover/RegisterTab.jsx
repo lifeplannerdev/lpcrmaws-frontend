@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Search, Plus, Loader2, UserRound, PackageOpen, AlertTriangle } from 'lucide-react';
 import { useApi } from '../../context/ApiContext';
 import { usePermissions } from '../../context/PermissionsContext';
@@ -30,8 +30,14 @@ export default function RegisterTab() {
   const [page, setPage] = useState(1);
   const [itemsState, setItemsState] = useState('idle'); // idle | loading | ready | error
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState(false);
 
-  const [modal, setModal] = useState({ open: false, item: null });
+  // Request tokens: responses that are no longer current are ignored.
+  const peopleReq = useRef(0);
+  const itemsReq = useRef(0);
+  const selectedRef = useRef(null);
+
+  const [modal, setModal] = useState({ open: false, item: null, person: null });
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(search.trim()), 300);
@@ -39,6 +45,7 @@ export default function RegisterTab() {
   }, [search]);
 
   const loadPeople = useCallback(async () => {
+    const req = ++peopleReq.current;
     setPeopleState('loading');
     try {
       const qs = new URLSearchParams({ status: 'active', page_size: '50' });
@@ -46,10 +53,11 @@ export default function RegisterTab() {
       const res = await authFetch(`${apiBaseUrl}/staff/?${qs.toString()}`);
       if (!res.ok) throw new Error('failed');
       const data = await res.json();
+      if (req !== peopleReq.current) return;
       setPeople(Array.isArray(data) ? data : data.results || []);
       setPeopleState('ready');
     } catch {
-      setPeopleState('error');
+      if (req === peopleReq.current) setPeopleState('error');
     }
   }, [authFetch, apiBaseUrl, debounced]);
 
@@ -59,42 +67,50 @@ export default function RegisterTab() {
 
   const loadItems = useCallback(
     async (person) => {
+      const req = ++itemsReq.current;
       setItemsState('loading');
+      setLoadMoreError(false);
+      setLoadingMore(false);
       setItems([]);
       setNext(null);
       setItemCount(null);
       setPage(1);
       try {
         const data = await api.listItems({ holder: person.id });
+        if (req !== itemsReq.current) return;
         setItems(data.results || []);
         setNext(data.next);
         setItemCount(data.count ?? (data.results || []).length);
         setItemsState('ready');
       } catch {
-        setItemsState('error');
+        if (req === itemsReq.current) setItemsState('error');
       }
     },
     [api],
   );
 
   const choose = (person) => {
+    selectedRef.current = person;
     setSelected(person);
     loadItems(person);
   };
 
   const loadMore = async () => {
     const nextPage = page + 1;
+    const req = itemsReq.current;
     setLoadingMore(true);
+    setLoadMoreError(false);
     try {
       const data = await api.listItems({ holder: selected.id, page: nextPage });
+      if (req !== itemsReq.current) return;
       setItems((prev) => [...prev, ...(data.results || [])]);
       setNext(data.next);
       setItemCount(data.count ?? itemCount);
       setPage(nextPage);
     } catch {
-      setItemsState('error');
+      if (req === itemsReq.current) setLoadMoreError(true);
     } finally {
-      setLoadingMore(false);
+      if (req === itemsReq.current) setLoadingMore(false);
     }
   };
 
@@ -138,6 +154,9 @@ export default function RegisterTab() {
         )}
         {peopleState === 'ready' && people.length === 0 && (
           <p className="text-sm text-gray-500 py-4">No people match this search.</p>
+        )}
+        {peopleState === 'ready' && people.length >= 50 && (
+          <p className="text-xs text-gray-500 mb-2">Showing first 50, search to narrow</p>
         )}
         {peopleState === 'ready' && people.length > 0 && (
           <ul className="max-h-[60vh] overflow-y-auto -mx-1 space-y-1">
@@ -187,7 +206,7 @@ export default function RegisterTab() {
                 )}
               </div>
               {canManage && (
-                <button type="button" onClick={() => setModal({ open: true, item: null })} className={primaryButtonClass}>
+                <button type="button" onClick={() => setModal({ open: true, item: null, person: selected })} className={primaryButtonClass}>
                   <Plus size={16} aria-hidden="true" /> Add item
                 </button>
               )}
@@ -231,12 +250,17 @@ export default function RegisterTab() {
                           key={item.id}
                           item={item}
                           canManage={canManage}
-                          onEdit={(it) => setModal({ open: true, item: it })}
+                          onEdit={(it) => setModal({ open: true, item: it, person: selected })}
                         />
                       ))}
                     </ul>
                   </div>
                 ))}
+                {loadMoreError && (
+                  <p role="alert" className="text-sm text-red-800 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                    Could not load more items. Try again.
+                  </p>
+                )}
                 {next && (
                   <div className="text-center">
                     <button type="button" onClick={loadMore} disabled={loadingMore} className={secondaryButtonClass}>
@@ -254,9 +278,13 @@ export default function RegisterTab() {
       <ItemFormModal
         open={modal.open}
         item={modal.item}
-        holder={selected ? { id: selected.id, name: selectedName } : null}
-        onClose={() => setModal({ open: false, item: null })}
-        onSaved={() => selected && loadItems(selected)}
+        holder={modal.person ? { id: modal.person.id, name: personName(modal.person) } : null}
+        onClose={() => setModal({ open: false, item: null, person: null })}
+        onSaved={() => {
+          // Only refresh if the saved person is still the one on screen.
+          const current = selectedRef.current;
+          if (current && modal.person && current.id === modal.person.id) loadItems(current);
+        }}
       />
     </div>
   );

@@ -190,4 +190,131 @@ describe('Handover Register tab', () => {
     await user.click(screen.getByRole('tab', { name: /Cases/i }));
     expect(screen.getByTestId('cases-placeholder')).toBeInTheDocument();
   });
+  describe('stale responses and error surfacing', () => {
+    const deferred = () => {
+      let resolve, reject;
+      const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+      return { promise, resolve, reject };
+    };
+    const raviItem = { id: 20, holder: 8, item_type: 'DEVICE', title: 'Ravi laptop', status: 'ACTIVE' };
+
+    it('ignores a slow response for a previously selected person', async () => {
+      const a = deferred();
+      api.listItems.mockImplementation(({ holder }) =>
+        holder === 7 ? a.promise : Promise.resolve({ count: 1, next: null, results: [raviItem] }),
+      );
+      const user = userEvent.setup();
+      renderPage();
+      await selectAnu(user);
+      await user.click(await screen.findByRole('button', { name: /Ravi K/ }));
+      expect(await screen.findByText('Ravi laptop')).toBeInTheDocument();
+      a.resolve({ count: 3, next: null, results: [loginItem, phoneItem] });
+      await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.queryByText('Portal login')).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Ravi K' })).toBeInTheDocument();
+      expect(screen.getByText('1 item')).toBeInTheDocument();
+    });
+
+    it('does not append a slow Load more page to a different person', async () => {
+      const more = deferred();
+      api.listItems.mockImplementation(({ holder, page }) => {
+        if (holder === 7 && page === 2) return more.promise;
+        if (holder === 7) return Promise.resolve({ count: 2, next: 'x', results: [loginItem] });
+        return Promise.resolve({ count: 1, next: null, results: [raviItem] });
+      });
+      const user = userEvent.setup();
+      renderPage();
+      await selectAnu(user);
+      await user.click(await screen.findByRole('button', { name: /Load more/i }));
+      await user.click(screen.getByRole('button', { name: /Ravi K/ }));
+      expect(await screen.findByText('Ravi laptop')).toBeInTheDocument();
+      more.resolve({ count: 2, next: null, results: [phoneItem] });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.queryByText('Office SIM')).not.toBeInTheDocument();
+      expect(screen.getByText('Ravi laptop')).toBeInTheDocument();
+    });
+
+    it('does not let an earlier people search overwrite the latest one', async () => {
+      const first = deferred();
+      const second = deferred();
+      authFetch.mockImplementation(async (url) => {
+        if (url.includes('search=a&') || url.endsWith('search=a')) return first.promise;
+        if (url.includes('search=ab')) return second.promise;
+        if (url.includes('/staff/')) return json({ count: 2, next: null, results: staff });
+        return json({});
+      });
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByRole('button', { name: /Anu Nair/ });
+      const box = screen.getByLabelText(/Search people/i);
+      await user.type(box, 'a');
+      await waitFor(() => expect(authFetch.mock.calls.some(([u]) => u.includes('search=a'))).toBe(true));
+      await user.type(box, 'ab');
+      await waitFor(() => expect(authFetch.mock.calls.some(([u]) => u.includes('search=ab'))).toBe(true));
+      second.resolve(json({ count: 1, next: null, results: [{ id: 9, first_name: 'Latest', last_name: 'Person' }] }));
+      expect(await screen.findByRole('button', { name: /Latest Person/ })).toBeInTheDocument();
+      first.resolve(json({ count: 1, next: null, results: [{ id: 10, first_name: 'Stale', last_name: 'Person' }] }));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.queryByRole('button', { name: /Stale Person/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Latest Person/ })).toBeInTheDocument();
+    });
+
+    it('shows server errors for fields the form does not render in the alert', async () => {
+      perms.manage = true;
+      api.listItems.mockResolvedValue({ count: 0, next: null, results: [] });
+      api.createItem.mockRejectedValue(
+        Object.assign(new Error('bad'), { status: 400, data: { holder: ['Not found.'] } }),
+      );
+      const user = userEvent.setup();
+      renderPage();
+      await selectAnu(user);
+      await user.click(await screen.findByRole('button', { name: /Add item/i }));
+      const dialog = await screen.findByRole('dialog');
+      await user.type(within(dialog).getByLabelText(/Title/i), 'Anything');
+      await user.click(within(dialog).getByRole('button', { name: /Save item/i }));
+      const alert = await within(dialog).findByRole('alert');
+      expect(alert).toHaveTextContent('holder: Not found.');
+    });
+
+    it('keeps loaded groups and shows an inline error when Load more fails', async () => {
+      api.listItems.mockResolvedValueOnce({ count: 2, next: 'x', results: [loginItem] });
+      const user = userEvent.setup();
+      renderPage();
+      await selectAnu(user);
+      await screen.findByText('Portal login');
+      api.listItems.mockRejectedValueOnce(new Error('boom'));
+      await user.click(screen.getByRole('button', { name: /Load more/i }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(/Could not load more items/i);
+      expect(screen.getByText('Portal login')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Load more/i })).toBeInTheDocument();
+    });
+
+    it('hints when the people list is capped at 50', async () => {
+      const many = Array.from({ length: 50 }, (_, i) => ({ id: 100 + i, first_name: `P${i}`, last_name: 'X' }));
+      authFetch.mockImplementation(async () => json({ count: 80, next: 'x', results: many }));
+      renderPage();
+      expect(await screen.findByText(/Showing first 50, search to narrow/i)).toBeInTheDocument();
+    });
+
+    it('does not close the modal on Escape or backdrop while saving', async () => {
+      perms.manage = true;
+      api.listItems.mockResolvedValue({ count: 0, next: null, results: [] });
+      const save = deferred();
+      api.createItem.mockReturnValue(save.promise);
+      const user = userEvent.setup();
+      renderPage();
+      await selectAnu(user);
+      await user.click(await screen.findByRole('button', { name: /Add item/i }));
+      const dialog = await screen.findByRole('dialog');
+      await user.type(within(dialog).getByLabelText(/Title/i), 'Anything');
+      await user.click(within(dialog).getByRole('button', { name: /Save item/i }));
+      await waitFor(() => expect(api.createItem).toHaveBeenCalled());
+      fireEvent.keyDown(document, { key: 'Escape' });
+      fireEvent.mouseDown(dialog.parentElement);
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      save.resolve({ id: 1 });
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+  });
 });

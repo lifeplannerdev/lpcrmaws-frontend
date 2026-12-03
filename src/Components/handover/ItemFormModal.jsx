@@ -47,6 +47,17 @@ const isValidUrl = (value) => {
 
 const asArray = (data) => (Array.isArray(data) ? data : data?.results || []);
 
+// Server field names this form renders for each type; anything else is shown in the alert.
+const RENDERED_FIELDS = {
+  base: ['item_type', 'title', 'details'],
+  LOGIN: ['credential'],
+  MAILBOX: ['credential'],
+  PHONE: ['phone_number', 'phone_kind', 'voxbay_ref'],
+  DEVICE: ['asset'],
+  LINK: ['url'],
+  FILE: ['file'],
+};
+
 // Fields sent for each item type (besides title/details which apply to all).
 const buildPayload = (form, file) => {
   const payload = { item_type: form.item_type, title: form.title.trim(), details: form.details };
@@ -130,11 +141,11 @@ export default function ItemFormModal({ open, onClose, holder, item, onSaved }) 
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !saving) onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, onClose, saving]);
 
   // Pickers: only title/username/name/serial are read, never secrets.
   const needsCredential = open && (form.item_type === 'LOGIN' || form.item_type === 'MAILBOX');
@@ -205,8 +216,14 @@ export default function ItemFormModal({ open, onClose, holder, item, onSaved }) 
       if (data && typeof data === 'object' && !Array.isArray(data)) {
         const { detail, non_field_errors: nonField, ...fields } = data;
         setErrors(fields);
-        const general = detail || (nonField && [].concat(nonField).join(' '));
-        if (general) setFormError(general);
+        const shown = [...RENDERED_FIELDS.base, ...(RENDERED_FIELDS[form.item_type] || [])];
+        const messages = [];
+        if (detail) messages.push([].concat(detail).join(' '));
+        if (nonField) messages.push([].concat(nonField).join(' '));
+        Object.entries(fields).forEach(([key, value]) => {
+          if (!shown.includes(key)) messages.push(`${key}: ${[].concat(value).join(' ')}`);
+        });
+        if (messages.length) setFormError(messages.join(' '));
         else if (!Object.keys(fields).length) setFormError(err.message || 'Could not save the item.');
       } else {
         setFormError(err?.message || 'Could not save the item.');
@@ -223,7 +240,7 @@ export default function ItemFormModal({ open, onClose, holder, item, onSaved }) 
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-gray-900/50 p-0 sm:p-4"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !saving) onClose();
       }}
     >
       <div
