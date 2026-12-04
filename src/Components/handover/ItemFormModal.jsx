@@ -423,7 +423,7 @@ export default function ItemFormModal({ open, onClose, holder, item, onSaved, ca
         </Field>
 
         <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
-          <button type="button" onClick={onClose} className={secondaryButtonClass}>
+          <button type="button" onClick={onClose} disabled={saving} className={`${secondaryButtonClass} disabled:opacity-50`}>
             Cancel
           </button>
           <button type="submit" disabled={saving} className={primaryButtonClass}>

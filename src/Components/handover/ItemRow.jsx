@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pencil } from 'lucide-react';
 import { ITEM_TYPES, STATUS_STYLES, itemDetail } from './itemTypes';
+import SafeLink from './SafeLink';
 
 export default function ItemRow({ item, canManage = false, onEdit }) {
   const type = ITEM_TYPES[item.item_type] || ITEM_TYPES.NOTE;
@@ -23,23 +24,9 @@ export default function ItemRow({ item, canManage = false, onEdit }) {
           </span>
         </div>
         {item.item_type === 'FILE' && item.file_url ? (
-          <a
-            href={item.file_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-sm text-indigo-700 underline break-all focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded"
-          >
-            Open file
-          </a>
+          <SafeLink href={item.file_url}>Open file</SafeLink>
         ) : item.item_type === 'LINK' && item.url ? (
-          <a
-            href={item.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-sm text-indigo-700 underline break-all focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded"
-          >
-            {item.url}
-          </a>
+          <SafeLink href={item.url}>{item.url}</SafeLink>
         ) : detail ? (
           <p className="text-sm text-gray-600 break-words line-clamp-2">{detail}</p>
         ) : null}

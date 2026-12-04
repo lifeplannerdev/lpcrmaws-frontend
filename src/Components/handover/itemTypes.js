@@ -45,6 +45,17 @@ export const primaryButtonClass =
 export const secondaryButtonClass =
   'inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-white hover:bg-gray-50 text-gray-700 text-sm font-medium border border-gray-200 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2';
 
+// Only http(s) URLs (absolute, or relative to this site) may become links; anything else shows as text.
+export function isSafeUrl(value) {
+  if (!value) return false;
+  try {
+    const u = new URL(value, window.location.origin);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 // One-line key detail per item type (vault title/username only, never secrets).
 export function itemDetail(item) {
   switch (item.item_type) {

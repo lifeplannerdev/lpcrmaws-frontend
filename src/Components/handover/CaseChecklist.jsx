@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRightLeft, Archive, ClipboardCheck } from 'lucide-react';
 import RevealButton from './RevealButton';
+import ItemDetails from './ItemDetails';
 import { personName } from './staff';
 import { ITEM_TYPES, TYPE_ORDER, inputClass, primaryButtonClass, secondaryButtonClass } from './itemTypes';
 import { ROTATION_TYPES, ROW_ACTION_STYLES, chipClass } from './caseStatus';
@@ -25,7 +26,7 @@ function ChecklistRow({ row, caseData, staff, canEdit, canReveal, busy, onResolv
   const chip = ROW_ACTION_STYLES[row.action] || ROW_ACTION_STYLES.PENDING;
   const title = row.title_snapshot || type.label;
   const credential = row.credential_summary;
-  const showRotation = row.action === 'REASSIGN' && ROTATION_TYPES.includes(row.type_snapshot);
+  const showRotation = row.action === 'REASSIGN' && !!row.needs_rotation;
   const showReveal = canReveal && ROTATION_TYPES.includes(row.type_snapshot) && !!credential;
   const idBase = `row-${row.id}`;
 
@@ -52,6 +53,7 @@ function ChecklistRow({ row, caseData, staff, canEdit, canReveal, busy, onResolv
               {type.label}
               {credential && ` · ${[credential.title, credential.username].filter(Boolean).join(' / ')}`}
             </p>
+            <ItemDetails detail={row.item_detail} />
             {!canEdit && row.note && <p className="text-sm text-gray-700 mt-1 break-words">Note: {row.note}</p>}
           </div>
 
@@ -124,7 +126,7 @@ function ChecklistRow({ row, caseData, staff, canEdit, canReveal, busy, onResolv
                       onResolve(row, {
                         action: 'REASSIGN',
                         new_holder: row.new_holder,
-                        note: row.note || '',
+                        note,
                         rotation_confirmed: e.target.checked,
                       })
                     }

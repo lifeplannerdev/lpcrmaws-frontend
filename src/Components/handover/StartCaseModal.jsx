@@ -90,7 +90,11 @@ export default function StartCaseModal({ onClose, onOpened }) {
               id="case-leaver"
               ref={leaverRef}
               value={form.leaver}
-              onChange={set('leaver')}
+              onChange={(e) => {
+                const leaver = e.target.value;
+                // The leaver cannot also be the successor.
+                setForm((f) => ({ ...f, leaver, successor: f.successor === leaver ? '' : f.successor }));
+              }}
               aria-describedby={d}
               aria-invalid={!!errors.leaver}
               className={inputClass}

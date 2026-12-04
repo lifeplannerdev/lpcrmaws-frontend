@@ -211,6 +211,22 @@ describe('Handover cases', () => {
       expect(await screen.findByText('Case page opened')).toBeInTheDocument();
     });
 
+    it('start case modal clears the successor when the leaver is set to the same person', async () => {
+      perms.set = new Set(['handover:manage']);
+      api.listCases.mockResolvedValue({ count: 0, next: null, results: [] });
+      renderCasesTab();
+      await user.click(await screen.findByRole('button', { name: /Start handover/i }));
+      const dialog = await screen.findByRole('dialog');
+      await within(await within(dialog).findByLabelText(/^Leaver/i)).findByRole('option', { name: 'Anu Nair' });
+      await user.selectOptions(within(dialog).getByLabelText(/^Successor/i), '8');
+      expect(within(dialog).getByLabelText(/^Successor/i)).toHaveValue('8');
+      await user.selectOptions(within(dialog).getByLabelText(/^Leaver/i), '8');
+      expect(within(dialog).getByLabelText(/^Successor/i)).toHaveValue('');
+      api.openCase.mockResolvedValue({ ...baseCase, id: 43 });
+      await user.click(within(dialog).getByRole('button', { name: /Open case/i }));
+      await waitFor(() => expect(api.openCase).toHaveBeenCalledWith(expect.objectContaining({ leaver: 8, successor: null })));
+    });
+
     it('start case modal shows server field errors inline and unknown fields in the alert', async () => {
       perms.set = new Set(['handover:manage']);
       api.listCases.mockResolvedValue({ count: 0, next: null, results: [] });
@@ -231,6 +247,22 @@ describe('Handover cases', () => {
   });
 
   describe('Case workspace', () => {
+    it('lets a successor with no handover permissions open the case route and sign off', async () => {
+      perms.set = new Set();
+      auth.user = { id: 8, is_superuser: false };
+      await loadCase({
+        ...awaitingSigned, signed_off_by: null, signed_off_at: null,
+        rows: [row({ id: 1, action: 'REASSIGN', needs_rotation: true, rotation_confirmed: true, new_holder: 8, resolved_at: 'x' })],
+      });
+      expect(api.getCase).toHaveBeenCalledWith(5);
+      expect(screen.getByRole('button', { name: /^Sign off/i })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Cancel case/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Close case/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Reassign/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: /Activity/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: /Materials/i })).not.toBeInTheDocument();
+    });
+
     it('shows a not found state on 404', async () => {
       api.getCase.mockRejectedValue(httpError(404, { detail: 'Not found.' }));
       renderCasePage();
@@ -255,20 +287,24 @@ describe('Handover cases', () => {
       await waitFor(() => expect(api.getCase).toHaveBeenCalledTimes(2));
     });
 
-    it('rotation checkbox shown only for reassigned LOGIN/MAILBOX rows', async () => {
+    it('rotation checkbox follows needs_rotation on REASSIGN rows only', async () => {
       perms.set = new Set(['handover:manage']);
       await loadCase({
         ...baseCase,
         rows: [
-          row({ id: 1, title_snapshot: 'Portal login', action: 'REASSIGN', new_holder: 8, new_holder_name: 'Ravi K', resolved_at: 'x' }),
-          row({ id: 2, title_snapshot: 'CRM login', action: 'PENDING' }),
-          row({ id: 3, title_snapshot: 'Office SIM', type_snapshot: 'PHONE', action: 'REASSIGN', new_holder: 8, resolved_at: 'x' }),
-          row({ id: 4, title_snapshot: 'Sales inbox', type_snapshot: 'MAILBOX', action: 'RETIRE', resolved_at: 'x' }),
-          row({ id: 5, title_snapshot: 'Support inbox', type_snapshot: 'MAILBOX', action: 'REASSIGN', new_holder: 8, resolved_at: 'x' }),
+          row({ id: 1, title_snapshot: 'Portal login', action: 'REASSIGN', needs_rotation: true, new_holder: 8, new_holder_name: 'Ravi K', resolved_at: 'x' }),
+          row({ id: 2, title_snapshot: 'CRM login', action: 'PENDING', needs_rotation: true }),
+          row({ id: 3, title_snapshot: 'Office SIM', type_snapshot: 'PHONE', action: 'REASSIGN', needs_rotation: false, new_holder: 8, resolved_at: 'x' }),
+          row({ id: 4, title_snapshot: 'Sales inbox', type_snapshot: 'MAILBOX', action: 'RETIRE', needs_rotation: true, resolved_at: 'x' }),
+          row({
+            id: 5, title_snapshot: 'Vault note', type_snapshot: 'NOTE', action: 'REASSIGN', needs_rotation: true, new_holder: 8, resolved_at: 'x',
+            credential_summary: { title: 'Shared vault', username: 'ops' },
+          }),
         ],
       });
+      // LOGIN without a credential, and a NOTE with a linked credential, both need rotation.
       expect(screen.getByLabelText(/Password rotated for Portal login/i)).toBeInTheDocument();
-      expect(screen.getByLabelText(/Password rotated for Support inbox/i)).toBeInTheDocument();
+      expect(screen.getByLabelText(/Password rotated for Vault note/i)).toBeInTheDocument();
       expect(screen.queryByLabelText(/Password rotated for CRM login/i)).not.toBeInTheDocument();
       expect(screen.queryByLabelText(/Password rotated for Office SIM/i)).not.toBeInTheDocument();
       expect(screen.queryByLabelText(/Password rotated for Sales inbox/i)).not.toBeInTheDocument();
@@ -281,6 +317,62 @@ describe('Handover cases', () => {
           action: 'REASSIGN', new_holder: 8, note: '', rotation_confirmed: true,
         }),
       );
+    });
+
+    it('ticking Password rotated sends the local unsaved note', async () => {
+      perms.set = new Set(['handover:manage']);
+      await loadCase({
+        ...baseCase,
+        rows: [row({ id: 1, action: 'REASSIGN', needs_rotation: true, new_holder: 8, note: 'old note', resolved_at: 'x' })],
+      });
+      await user.type(screen.getByLabelText(/Note for Portal login/i), 'Rotated on Monday');
+      api.resolveRow.mockResolvedValue({});
+      await user.click(screen.getByLabelText(/Password rotated for Portal login/i));
+      await waitFor(() =>
+        expect(api.resolveRow).toHaveBeenCalledWith(5, 1, {
+          action: 'REASSIGN', new_holder: 8, note: 'Rotated on Monday', rotation_confirmed: true,
+        }),
+      );
+    });
+
+    it('shows item details with safe links only', async () => {
+      await loadCase({
+        ...baseCase,
+        rows: [
+          row({
+            id: 1, title_snapshot: 'Course wiki', type_snapshot: 'LINK',
+            item_detail: { item_type: 'LINK', details: 'Main course wiki', url: 'https://wiki.test/course' },
+          }),
+          row({
+            id: 2, title_snapshot: 'Fee sheet', type_snapshot: 'FILE',
+            item_detail: { item_type: 'FILE', details: '', file_url: 'https://files.test/fees.xlsx' },
+          }),
+          row({
+            id: 3, title_snapshot: 'Bad link', type_snapshot: 'LINK',
+            item_detail: { item_type: 'LINK', details: '', url: 'javascript:alert(1)' },
+          }),
+          row({
+            id: 4, title_snapshot: 'Office SIM', type_snapshot: 'PHONE',
+            item_detail: { item_type: 'PHONE', details: '', phone_number: '+911234567890', phone_kind: 'SIM', voxbay_ref: 'VX-9' },
+          }),
+          row({
+            id: 5, title_snapshot: 'Work laptop', type_snapshot: 'DEVICE',
+            item_detail: { item_type: 'DEVICE', details: '', asset_summary: { name: 'ThinkPad', serial_number: 'SN123' } },
+          }),
+        ],
+      });
+      expect(screen.getByText('Main course wiki')).toBeInTheDocument();
+      const wiki = screen.getByRole('link', { name: 'https://wiki.test/course' });
+      expect(wiki).toHaveAttribute('href', 'https://wiki.test/course');
+      expect(wiki).toHaveAttribute('target', '_blank');
+      expect(wiki).toHaveAttribute('rel', 'noopener noreferrer');
+      const file = screen.getByRole('link', { name: /Download file/i });
+      expect(file).toHaveAttribute('href', 'https://files.test/fees.xlsx');
+      expect(file).toHaveAttribute('rel', 'noopener noreferrer');
+      expect(screen.getByText('javascript:alert(1)')).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /javascript/i })).not.toBeInTheDocument();
+      expect(screen.getByText(/\+911234567890/)).toHaveTextContent('+911234567890 - SIM - Voxbay ref VX-9');
+      expect(screen.getByText(/ThinkPad/)).toHaveTextContent('ThinkPad - S/N SN123');
     });
 
     it('Reassign defaults the new holder to the case successor', async () => {
@@ -308,6 +400,44 @@ describe('Handover cases', () => {
       );
       expect(api.createItem).not.toHaveBeenCalled();
       await waitFor(() => expect(api.getCase).toHaveBeenCalledTimes(2));
+    });
+
+    it('disables the item form Cancel button while saving', async () => {
+      perms.set = new Set(['handover:manage']);
+      await loadCase(baseCase);
+      const save = deferred();
+      api.addItemToCase.mockReturnValue(save.promise);
+      await user.click(screen.getByRole('button', { name: /Add file \/ link \/ note to this case/i }));
+      const dialog = await screen.findByRole('dialog', { name: /Add to this case/i });
+      await user.selectOptions(within(dialog).getByLabelText(/Item type/i), 'NOTE');
+      await user.type(within(dialog).getByLabelText(/Title/i), 'Wiki notes');
+      await user.click(within(dialog).getByRole('button', { name: /Save item/i }));
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled());
+      await act(async () => { save.resolve({}); });
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('cancel dialog says the register stays with the leaver', async () => {
+      perms.set = new Set(['handover:manage']);
+      await loadCase(baseCase);
+      await user.click(screen.getByRole('button', { name: /^Cancel case/i }));
+      const dialog = await screen.findByRole('dialog');
+      expect(dialog).toHaveTextContent('The case is cancelled and every register item stays with Anu Nair.');
+      expect(dialog).not.toHaveTextContent(/discarded/i);
+    });
+
+    it('clears the page action error after a successful cancel', async () => {
+      perms.set = new Set(['handover:manage', 'handover:signoff']);
+      await loadCase({ ...awaitingSigned, signed_off_by: null, signed_off_at: null });
+      api.signOff.mockRejectedValue(httpError(409, { detail: 'Sign-off failed here.' }));
+      await user.click(screen.getByRole('button', { name: /^Sign off/i }));
+      expect(await screen.findByText('Sign-off failed here.')).toBeInTheDocument();
+      api.cancelCase.mockResolvedValue({});
+      await user.click(screen.getByRole('button', { name: /^Cancel case/i }));
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('button', { name: /^Cancel case/i }));
+      await waitFor(() => expect(api.cancelCase).toHaveBeenCalledWith(5));
+      await waitFor(() => expect(screen.queryByText('Sign-off failed here.')).not.toBeInTheDocument());
     });
 
     it('hides row actions without manage', async () => {

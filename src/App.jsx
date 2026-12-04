@@ -187,7 +187,8 @@ export default function App() {
         <Route path="/fees/accounts" element={<Navigate to="/accounts/global-fees" replace />} />
         <Route path="/roles" element={<PermissionRoute permissions={['staff:edit_any', 'staff:edit_tenant']}><RoleManagementPage /></PermissionRoute>} />
         <Route path="/handover" element={<PermissionRoute permissions={['handover:view_own', 'handover:view_all', 'handover:manage']}><HandoverPage /></PermissionRoute>} />
-        <Route path="/handover/cases/:caseId" element={<PermissionRoute permissions={['handover:view_own', 'handover:view_all', 'handover:manage']}><HandoverCasePage /></PermissionRoute>} />
+        {/* The backend scopes case access (a named successor needs no handover permission) and 404s otherwise. */}
+        <Route path="/handover/cases/:caseId" element={<ProtectedRoute><HandoverCasePage /></ProtectedRoute>} />
         <Route path="/credentials" element={<PermissionRoute resources={['credentials']}><CredentialsVault /></PermissionRoute>} />
         <Route path="/programs" element={<PermissionRoute permissions={['programs:view', 'programs:manage']}><ProgramsPage /></PermissionRoute>} />
         <Route path="/voxbay-ai" element={<PermissionRoute permissions={['voxbay_ai:admin', 'voxbay_ai:read_own']}><VoxbayAIPage /></PermissionRoute>} />

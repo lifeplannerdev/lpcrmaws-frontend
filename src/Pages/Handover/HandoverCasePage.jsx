@@ -145,6 +145,7 @@ export default function HandoverCasePage() {
     const flagged = !!caseData.deactivate_leaver_on_close;
     const leaverName = caseData.leaver_name;
     const result = await api.closeCase(id, { confirmDeactivate }); // errors are shown in the dialog
+    setActionError('');
     toast.success('Case closed');
     if (flagged && !result?.leaver_deactivated) {
       toast(`Account deactivation was skipped; ${leaverName}'s account is still active.`);
@@ -265,6 +266,7 @@ export default function HandoverCasePage() {
           onClose={handleClose}
           onCancel={async () => {
             await api.cancelCase(id); // errors are shown in the dialog
+            setActionError('');
             toast.success('Case cancelled');
             await reload();
           }}

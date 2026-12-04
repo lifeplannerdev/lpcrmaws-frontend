@@ -3,7 +3,7 @@ import { Send, BadgeCheck, Lock, Ban, Loader2 } from 'lucide-react';
 import ModalShell from './ModalShell';
 import { errorDetail } from './serverErrors';
 import { primaryButtonClass, secondaryButtonClass } from './itemTypes';
-import { ROTATION_TYPES, formatDateTime } from './caseStatus';
+import { formatDateTime } from './caseStatus';
 
 const dangerButtonClass =
   'inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-white hover:bg-red-50 text-red-700 text-sm font-medium border border-red-200 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed';
@@ -15,7 +15,7 @@ const signoffBlockers = (caseData) => {
   const rows = caseData.rows || [];
   const pending = rows.filter((r) => r.action === 'PENDING').length;
   const unrotated = rows.filter(
-    (r) => r.action === 'REASSIGN' && ROTATION_TYPES.includes(r.type_snapshot) && !r.rotation_confirmed,
+    (r) => r.action === 'REASSIGN' && r.needs_rotation && !r.rotation_confirmed,
   ).length;
   const blockers = [];
   if (!caseData.successor) blockers.push('Choose a successor');
@@ -185,7 +185,7 @@ export default function SignoffBar({
           }}
         >
           <p className="text-sm text-gray-700">
-            The checklist is discarded and every register item stays with {caseData.leaver_name}.
+            The case is cancelled and every register item stays with {caseData.leaver_name}.
           </p>
         </ConfirmDialog>
       )}
