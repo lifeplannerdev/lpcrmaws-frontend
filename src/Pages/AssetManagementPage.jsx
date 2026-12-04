@@ -28,19 +28,38 @@ import {
   History,
   ArrowRightLeft,
   Move,
+  Scale,
   HandHelping
 } from 'lucide-react';
 import { useAssetSpacesApi } from '../hooks/useAssetSpacesApi';
 import FloorModal from '../Components/assets/FloorModal';
 import FloorGroups from '../Components/assets/FloorGroups';
 import MoveDialog from '../Components/assets/MoveDialog';
+import AdjustQuantityDialog from '../Components/assets/AdjustQuantityDialog';
 import HandoverDialog from '../Components/assets/HandoverDialog';
 import HandoversTab from '../Components/assets/HandoversTab';
 import ActivityLogTab from '../Components/assets/ActivityLogTab';
 import { StatusChip, QuantityChip } from '../Components/assets/assetUi';
-import { assetQuantity, smallIndigo, smallNeutral } from '../Components/assets/assetHelpers';
+import { assetQuantity, isBulk, smallIndigo, smallNeutral } from '../Components/assets/assetHelpers';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
+
+// Prefer the API's own message: `detail`, else the first field error, else the fallback.
+const readApiError = async (response, fallback) => {
+  try {
+    const data = await response.json();
+    if (data && typeof data === 'object') {
+      if (typeof data.detail === 'string' && data.detail) return data.detail;
+      for (const [field, value] of Object.entries(data)) {
+        const msg = Array.isArray(value) ? value[0] : value;
+        if (typeof msg === 'string' && msg) return `${field}: ${msg}`;
+      }
+    }
+  } catch {
+    // body was not JSON
+  }
+  return fallback;
+};
 
 export default function AssetManagementPage() {
   const { accessToken, refreshAccessToken, user } = useAuth();
@@ -79,6 +98,7 @@ export default function AssetManagementPage() {
     branch: '',
     purchase_date: '',
     notes: '',
+    quantity: '1',
   });
 
   const [locationFormData, setLocationFormData] = useState({ name: '', branch: '', floor: '', assigned_to: '' });
@@ -92,6 +112,7 @@ export default function AssetManagementPage() {
   const [showFloorModal, setShowFloorModal] = useState(false);
   const [quickFilter, setQuickFilter] = useState('');
   const [moveTarget, setMoveTarget] = useState(null);
+  const [adjustTarget, setAdjustTarget] = useState(null);
   const [handoverTarget, setHandoverTarget] = useState(null);
   const [hasOwnPending, setHasOwnPending] = useState(false);
   const { hasPermission } = usePermissions();
@@ -304,10 +325,17 @@ export default function AssetManagementPage() {
     }
   };
 
+  const formCategory = assetCategories.find(c => c.id == formData.category);
+  const showQuantityField = !editingAsset && formCategory?.tracking === 'BULK';
+
   const validateForm = () => {
     const newErrors = {};
     if (!formData.name.trim()) newErrors.name = 'Asset Name is required';
     if (!formData.category) newErrors.category = 'Asset Category is required';
+    if (showQuantityField) {
+      const qty = Number(formData.quantity);
+      if (!Number.isInteger(qty) || qty < 1) newErrors.quantity = 'Quantity must be a whole number, 1 or more';
+    }
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -333,6 +361,7 @@ export default function AssetManagementPage() {
       formDataObj.append('company', companyFilter);
 
       if (formData.provider) formDataObj.append('provider', formData.provider);
+      if (showQuantityField) formDataObj.append('quantity', String(Number(formData.quantity)));
 
       if (formData.assigned_to) {
           formDataObj.append('assigned_to', formData.assigned_to);
@@ -367,8 +396,7 @@ export default function AssetManagementPage() {
       });
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || 'Failed to save asset');
+        throw new Error(await readApiError(response, 'Failed to save asset'));
       }
 
       setShowModal(false);
@@ -384,6 +412,7 @@ export default function AssetManagementPage() {
         branch: '',
         purchase_date: '',
         notes: '',
+        quantity: '1',
       });
       setErrors({});
       fetchAssets();
@@ -416,7 +445,7 @@ export default function AssetManagementPage() {
           assigned_to: locationFormData.assigned_to || null
         })
       });
-      if (!response.ok) throw new Error('Failed to save cabin');
+      if (!response.ok) throw new Error(await readApiError(response, 'Failed to save cabin'));
       const newCabin = await response.json();
       setShowLocationModal(false);
       setLocationFormData({ name: '', branch: '', floor: '', assigned_to: '' });
@@ -427,7 +456,7 @@ export default function AssetManagementPage() {
       fetchLocationSummaries();
     } catch (err) {
       console.error(err);
-      alert('Failed to save cabin');
+      alert(err.message || 'Failed to save cabin');
     } finally {
       setSubmitting(false);
     }
@@ -449,13 +478,13 @@ export default function AssetManagementPage() {
           company: companyFilter
         })
       });
-      if (!response.ok) throw new Error('Failed to save branch');
+      if (!response.ok) throw new Error(await readApiError(response, 'Failed to save branch'));
       setShowBranchModal(false);
       setBranchFormData({ name: '' });
       fetchBranches();
     } catch (err) {
       console.error(err);
-      alert('Failed to save branch');
+      alert(err.message || 'Failed to save branch');
     } finally {
       setSubmitting(false);
     }
@@ -474,13 +503,13 @@ export default function AssetManagementPage() {
         },
         body: JSON.stringify({ name: categoryFormData.name })
       });
-      if (!response.ok) throw new Error('Failed to save category');
+      if (!response.ok) throw new Error(await readApiError(response, 'Failed to save category'));
       setShowCategoryModal(false);
       setCategoryFormData({ name: '' });
       fetchCategories();
     } catch (err) {
       console.error(err);
-      alert('Failed to save category');
+      alert(err.message || 'Failed to save category');
     } finally {
       setSubmitting(false);
     }
@@ -498,6 +527,7 @@ export default function AssetManagementPage() {
       branch: asset.branch || '',
       purchase_date: asset.purchase_date || '',
       notes: asset.notes || '',
+      quantity: '1',
     });
     setFileToUpload(null);
     setShowModal(true);
@@ -603,6 +633,11 @@ export default function AssetManagementPage() {
           <Move className="w-3 h-3" aria-hidden="true" /> Move
         </button>
       )}
+      {canMoveAssets && isBulk(asset) && (
+        <button type="button" onClick={() => setAdjustTarget(asset)} className={smallNeutral} aria-label={`Adjust quantity of ${asset.name}`}>
+          <Scale className="w-3 h-3" aria-hidden="true" /> Adjust quantity
+        </button>
+      )}
       {canHandover && (
         <button type="button" onClick={() => setHandoverTarget(asset)} className={smallIndigo} aria-label={`Hand over ${asset.name}`}>
           <HandHelping className="w-3 h-3" aria-hidden="true" /> Hand over
@@ -642,6 +677,7 @@ export default function AssetManagementPage() {
                     branch: '',
                     purchase_date: '',
                     notes: '',
+                    quantity: '1',
                   });
                   setFileToUpload(null);
                   setShowModal(true);
@@ -1146,6 +1182,7 @@ export default function AssetManagementPage() {
                                       branch: selectedCabin.branch || '',
                                       purchase_date: '',
                                       notes: '',
+                                      quantity: '1',
                                     });
                                     setFileToUpload(null);
                                     setShowModal(true);
@@ -1408,6 +1445,27 @@ export default function AssetManagementPage() {
                       </select>
                       {errors.category && <p className="mt-1 text-sm text-red-500">{errors.category}</p>}
                     </div>
+
+                    {showQuantityField && (
+                      <div>
+                        <label htmlFor="asset-quantity" className="block text-sm font-semibold text-gray-700 mb-1.5">
+                          Quantity <span className="text-red-500">*</span>
+                        </label>
+                        <input
+                          id="asset-quantity"
+                          type="number"
+                          inputMode="numeric"
+                          min={1}
+                          step={1}
+                          name="quantity"
+                          value={formData.quantity}
+                          onChange={handleInputChange}
+                          aria-invalid={errors.quantity ? 'true' : undefined}
+                          className={`w-full px-4 py-2 bg-gray-50 border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/50 ${errors.quantity ? 'border-red-500' : 'border-gray-200'}`}
+                        />
+                        {errors.quantity && <p className="mt-1 text-sm text-red-500">{errors.quantity}</p>}
+                      </div>
+                    )}
 
                     <div>
                       <label className="block text-sm font-semibold text-gray-700 mb-1.5">
@@ -1778,6 +1836,17 @@ export default function AssetManagementPage() {
             onClose={() => setMoveTarget(null)}
             onDone={() => {
               setMoveTarget(null);
+              refreshAll();
+            }}
+          />
+        )}
+
+        {adjustTarget && (
+          <AdjustQuantityDialog
+            asset={adjustTarget}
+            onClose={() => setAdjustTarget(null)}
+            onDone={() => {
+              setAdjustTarget(null);
               refreshAll();
             }}
           />

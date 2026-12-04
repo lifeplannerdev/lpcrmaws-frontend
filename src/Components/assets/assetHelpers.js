@@ -36,7 +36,8 @@ export const personName = (u) => {
   );
 };
 
-// The category serializer does not expose `tracking` yet, so fall back to quantity.
+// Prefer the category's `tracking`. The quantity > 1 fallback is only for old payloads
+// that do not carry `category_details.tracking`.
 export const isBulk = (asset) => {
   const tracking = asset?.category_details?.tracking;
   if (tracking) return tracking === 'BULK';
