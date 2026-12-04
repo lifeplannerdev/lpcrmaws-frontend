@@ -1,5 +1,6 @@
 import React from 'react';
 import { Monitor, FileText, Smartphone, Laptop, Package, Tv, Printer, Layers } from 'lucide-react';
+import { STATUS_META } from '../../assets/assetHelpers';
 
 export default function AssignedAssetsSection({ assets }) {
   if (!assets || assets.length === 0) {
@@ -119,8 +120,8 @@ export default function AssignedAssetsSection({ assets }) {
                       <p className="text-xs text-gray-500">{asset.category_details?.name || asset.asset_type || 'Asset'}</p>
                     </div>
                     {asset.status && (
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 uppercase">
-                        {asset.status}
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700">
+                        {STATUS_META[asset.status]?.label || asset.status}
                       </span>
                     )}
                   </div>

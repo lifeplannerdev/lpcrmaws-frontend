@@ -23,10 +23,43 @@ import {
   Users,
   ChevronRight,
   MapPin,
-  FolderTree
+  FolderTree,
+  Layers3,
+  History,
+  ArrowRightLeft,
+  Move,
+  Scale,
+  HandHelping
 } from 'lucide-react';
+import { useAssetSpacesApi } from '../hooks/useAssetSpacesApi';
+import FloorModal from '../Components/assets/FloorModal';
+import FloorGroups from '../Components/assets/FloorGroups';
+import MoveDialog from '../Components/assets/MoveDialog';
+import AdjustQuantityDialog from '../Components/assets/AdjustQuantityDialog';
+import HandoverDialog from '../Components/assets/HandoverDialog';
+import HandoversTab from '../Components/assets/HandoversTab';
+import ActivityLogTab from '../Components/assets/ActivityLogTab';
+import { StatusChip, QuantityChip } from '../Components/assets/assetUi';
+import { assetQuantity, isBulk, smallIndigo, smallNeutral } from '../Components/assets/assetHelpers';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
+
+// Prefer the API's own message: `detail`, else the first field error, else the fallback.
+const readApiError = async (response, fallback) => {
+  try {
+    const data = await response.json();
+    if (data && typeof data === 'object') {
+      if (typeof data.detail === 'string' && data.detail) return data.detail;
+      for (const [field, value] of Object.entries(data)) {
+        const msg = Array.isArray(value) ? value[0] : value;
+        if (typeof msg === 'string' && msg) return `${field}: ${msg}`;
+      }
+    }
+  } catch {
+    // body was not JSON
+  }
+  return fallback;
+};
 
 export default function AssetManagementPage() {
   const { accessToken, refreshAccessToken, user } = useAuth();
@@ -65,16 +98,29 @@ export default function AssetManagementPage() {
     branch: '',
     purchase_date: '',
     notes: '',
+    quantity: '1',
   });
 
-  const [locationFormData, setLocationFormData] = useState({ name: '', branch: '', assigned_to: '' });
+  const [locationFormData, setLocationFormData] = useState({ name: '', branch: '', floor: '', assigned_to: '' });
   const [branchFormData, setBranchFormData] = useState({ name: '' });
   const [categoryFormData, setCategoryFormData] = useState({ name: '' });
   const [fileToUpload, setFileToUpload] = useState(null);
 
   const [errors, setErrors] = useState({});
+  const spacesApi = useAssetSpacesApi();
+  const [floors, setFloors] = useState([]);
+  const [showFloorModal, setShowFloorModal] = useState(false);
+  const [quickFilter, setQuickFilter] = useState('');
+  const [moveTarget, setMoveTarget] = useState(null);
+  const [adjustTarget, setAdjustTarget] = useState(null);
+  const [handoverTarget, setHandoverTarget] = useState(null);
+  const [hasOwnPending, setHasOwnPending] = useState(false);
   const { hasPermission } = usePermissions();
   const canManageAssets = hasPermission('assets:create') || hasPermission('assets:edit_any') || hasPermission('assets:edit_tenant') || hasPermission('assets:edit_own');
+  const canMoveAssets = hasPermission('assets:edit_any') || hasPermission('assets:edit_tenant');
+  const canHandover = hasPermission('assets:handover');
+  const canViewLog = hasPermission('assets:view_log');
+  const showHandoversTab = canHandover || hasOwnPending;
 
 
 
@@ -190,6 +236,8 @@ export default function AssetManagementPage() {
       setLoading(true);
       const params = new URLSearchParams();
       if (companyFilter) params.set('company', companyFilter);
+      if (quickFilter === 'pool') params.set('pool', 'true');
+      if (quickFilter === 'verify') params.set('needs_verification', 'true');
       
       const token = accessToken || await refreshAccessToken();
       const response = await fetch(`${API_BASE_URL}/assets/?${params}`, {
@@ -207,16 +255,49 @@ export default function AssetManagementPage() {
     }
   };
 
+  const fetchFloors = async () => {
+    try {
+      const data = await spacesApi.listFloors({ company: companyFilter });
+      setFloors(Array.isArray(data) ? data : data?.results || []);
+    } catch (err) { console.error('Error fetching floors:', err); setFloors([]); }
+  };
+
+  const checkOwnPendingHandovers = async () => {
+    try {
+      const data = await spacesApi.listHandovers({ company: companyFilter, status: 'PENDING' });
+      const list = Array.isArray(data) ? data : data?.results || [];
+      setHasOwnPending(list.length > 0);
+    } catch { setHasOwnPending(false); }
+  };
+
+  const refreshAll = () => {
+    fetchAssets();
+    fetchLocations();
+    fetchLocationSummaries();
+    checkOwnPendingHandovers();
+  };
+
   useEffect(() => {
     if (accessToken) {
-      fetchAssets();
       fetchEmployees();
       fetchLocations();
       fetchLocationSummaries();
       fetchCategories();
       fetchBranches();
+      fetchFloors();
+      checkOwnPendingHandovers();
     }
   }, [accessToken, companyFilter]);
+
+  useEffect(() => {
+    if (accessToken) fetchAssets();
+  }, [accessToken, companyFilter, quickFilter]);
+
+  // A hidden tab must not stay selected after a permission or company change.
+  useEffect(() => {
+    if (viewMode === 'log' && !canViewLog) setViewMode('list');
+    if (viewMode === 'handovers' && !showHandoversTab) setViewMode('list');
+  }, [viewMode, canViewLog, showHandoversTab]);
 
   const handleInputChange = (e) => {
     const { name, value } = e.target;
@@ -244,10 +325,17 @@ export default function AssetManagementPage() {
     }
   };
 
+  const formCategory = assetCategories.find(c => c.id == formData.category);
+  const showQuantityField = !editingAsset && formCategory?.tracking === 'BULK';
+
   const validateForm = () => {
     const newErrors = {};
     if (!formData.name.trim()) newErrors.name = 'Asset Name is required';
     if (!formData.category) newErrors.category = 'Asset Category is required';
+    if (showQuantityField) {
+      const qty = Number(formData.quantity);
+      if (!Number.isInteger(qty) || qty < 1) newErrors.quantity = 'Quantity must be a whole number, 1 or more';
+    }
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -273,6 +361,7 @@ export default function AssetManagementPage() {
       formDataObj.append('company', companyFilter);
 
       if (formData.provider) formDataObj.append('provider', formData.provider);
+      if (showQuantityField) formDataObj.append('quantity', String(Number(formData.quantity)));
 
       if (formData.assigned_to) {
           formDataObj.append('assigned_to', formData.assigned_to);
@@ -307,8 +396,7 @@ export default function AssetManagementPage() {
       });
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || 'Failed to save asset');
+        throw new Error(await readApiError(response, 'Failed to save asset'));
       }
 
       setShowModal(false);
@@ -324,6 +412,7 @@ export default function AssetManagementPage() {
         branch: '',
         purchase_date: '',
         notes: '',
+        quantity: '1',
       });
       setErrors({});
       fetchAssets();
@@ -352,13 +441,14 @@ export default function AssetManagementPage() {
           name: locationFormData.name,
           company: companyFilter,
           branch: locationFormData.branch || null,
+          floor: locationFormData.floor || null,
           assigned_to: locationFormData.assigned_to || null
         })
       });
-      if (!response.ok) throw new Error('Failed to save cabin');
+      if (!response.ok) throw new Error(await readApiError(response, 'Failed to save cabin'));
       const newCabin = await response.json();
       setShowLocationModal(false);
-      setLocationFormData({ name: '', branch: '', assigned_to: '' });
+      setLocationFormData({ name: '', branch: '', floor: '', assigned_to: '' });
       if (newCabin && newCabin.id) {
         setSelectedLocationId(newCabin.id);
       }
@@ -366,7 +456,7 @@ export default function AssetManagementPage() {
       fetchLocationSummaries();
     } catch (err) {
       console.error(err);
-      alert('Failed to save cabin');
+      alert(err.message || 'Failed to save cabin');
     } finally {
       setSubmitting(false);
     }
@@ -388,13 +478,13 @@ export default function AssetManagementPage() {
           company: companyFilter
         })
       });
-      if (!response.ok) throw new Error('Failed to save branch');
+      if (!response.ok) throw new Error(await readApiError(response, 'Failed to save branch'));
       setShowBranchModal(false);
       setBranchFormData({ name: '' });
       fetchBranches();
     } catch (err) {
       console.error(err);
-      alert('Failed to save branch');
+      alert(err.message || 'Failed to save branch');
     } finally {
       setSubmitting(false);
     }
@@ -413,13 +503,13 @@ export default function AssetManagementPage() {
         },
         body: JSON.stringify({ name: categoryFormData.name })
       });
-      if (!response.ok) throw new Error('Failed to save category');
+      if (!response.ok) throw new Error(await readApiError(response, 'Failed to save category'));
       setShowCategoryModal(false);
       setCategoryFormData({ name: '' });
       fetchCategories();
     } catch (err) {
       console.error(err);
-      alert('Failed to save category');
+      alert(err.message || 'Failed to save category');
     } finally {
       setSubmitting(false);
     }
@@ -437,6 +527,7 @@ export default function AssetManagementPage() {
       branch: asset.branch || '',
       purchase_date: asset.purchase_date || '',
       notes: asset.notes || '',
+      quantity: '1',
     });
     setFileToUpload(null);
     setShowModal(true);
@@ -498,7 +589,7 @@ export default function AssetManagementPage() {
   const getCabinTotalAssetCount = (cabinId) => {
     const cabin = locations.find(l => Number(l.id) === Number(cabinId));
     if (!cabin) return 0;
-    const generalCount = assets.filter(a => Number(a.assigned_location) === Number(cabinId) && !a.assigned_to).length;
+    const generalCount = assets.filter(a => Number(a.assigned_location) === Number(cabinId) && !a.assigned_to).reduce((sum, a) => sum + assetQuantity(a), 0);
     const cabinOccupantIds = new Set();
     if (cabin.assigned_to) cabinOccupantIds.add(Number(cabin.assigned_to));
     employees.forEach(emp => {
@@ -511,7 +602,7 @@ export default function AssetManagementPage() {
       if (Number(a.assigned_location) === Number(cabinId)) return true;
       if (!a.assigned_location && cabinOccupantIds.has(Number(a.assigned_to))) return true;
       return false;
-    }).length;
+    }).reduce((sum, a) => sum + assetQuantity(a), 0);
     return generalCount + memberAssetCount;
   };
 
@@ -534,6 +625,26 @@ export default function AssetManagementPage() {
   });
 
   const nonAdminEmployees = employees.filter(emp => !emp.role_names?.some(r => r.toLowerCase() === 'admin'));
+
+  const renderAssetActions = (asset) => (canMoveAssets || canHandover) && (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {canMoveAssets && (
+        <button type="button" onClick={() => setMoveTarget(asset)} className={smallNeutral} aria-label={`Move ${asset.name}`}>
+          <Move className="w-3 h-3" aria-hidden="true" /> Move
+        </button>
+      )}
+      {canMoveAssets && isBulk(asset) && (
+        <button type="button" onClick={() => setAdjustTarget(asset)} className={smallNeutral} aria-label={`Adjust quantity of ${asset.name}`}>
+          <Scale className="w-3 h-3" aria-hidden="true" /> Adjust quantity
+        </button>
+      )}
+      {canHandover && (
+        <button type="button" onClick={() => setHandoverTarget(asset)} className={smallIndigo} aria-label={`Hand over ${asset.name}`}>
+          <HandHelping className="w-3 h-3" aria-hidden="true" /> Hand over
+        </button>
+      )}
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50">
@@ -566,6 +677,7 @@ export default function AssetManagementPage() {
                     branch: '',
                     purchase_date: '',
                     notes: '',
+                    quantity: '1',
                   });
                   setFileToUpload(null);
                   setShowModal(true);
@@ -582,13 +694,23 @@ export default function AssetManagementPage() {
 
         {/* View Mode Toggle */}
         <div className="flex flex-wrap items-center justify-between mb-6 gap-4">
-          <div className="flex space-x-4">
+          <div className="flex flex-wrap gap-3">
             <button onClick={() => setViewMode('list')} className={`px-4 py-2 rounded-xl font-medium transition-colors ${viewMode === 'list' ? 'bg-blue-600 text-white shadow-md' : 'bg-white text-gray-600 hover:bg-gray-50 border border-gray-200'}`}>
               Asset List
             </button>
             <button onClick={() => setViewMode('space')} className={`px-4 py-2 rounded-xl font-medium transition-colors ${viewMode === 'space' ? 'bg-blue-600 text-white shadow-md' : 'bg-white text-gray-600 hover:bg-gray-50 border border-gray-200'}`}>
               Space Management (Hierarchy)
             </button>
+            {showHandoversTab && (
+              <button onClick={() => setViewMode('handovers')} className={`px-4 py-2 rounded-xl font-medium transition-colors ${viewMode === 'handovers' ? 'bg-blue-600 text-white shadow-md' : 'bg-white text-gray-600 hover:bg-gray-50 border border-gray-200'}`}>
+                Handovers
+              </button>
+            )}
+            {canViewLog && (
+              <button onClick={() => setViewMode('log')} className={`px-4 py-2 rounded-xl font-medium transition-colors ${viewMode === 'log' ? 'bg-blue-600 text-white shadow-md' : 'bg-white text-gray-600 hover:bg-gray-50 border border-gray-200'}`}>
+                Activity Log
+              </button>
+            )}
           </div>
           <div className="flex gap-2">
             {canManageAssets && (
@@ -601,6 +723,12 @@ export default function AssetManagementPage() {
                 </button>
                 {viewMode === 'space' && (
                   <>
+                    <button
+                      onClick={() => setShowFloorModal(true)}
+                      className="px-4 py-2 rounded-xl text-sm font-semibold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition-colors flex items-center gap-1"
+                    >
+                      <Plus className="w-4 h-4" /> Add Floor
+                    </button>
                     <button
                       onClick={() => setShowBranchModal(true)}
                       className="px-4 py-2 rounded-xl text-sm font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition-colors flex items-center gap-1"
@@ -682,6 +810,29 @@ export default function AssetManagementPage() {
               </div>
             </div>
           </div>
+
+          <div className="flex flex-wrap items-center gap-2 mt-5" role="group" aria-label="Quick filters">
+            {[
+              ['pool', 'Unassigned pool'],
+              ['verify', 'Needs verification'],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={quickFilter === key}
+                onClick={() => setQuickFilter(quickFilter === key ? '' : key)}
+                className={`px-3.5 py-2 min-h-[40px] rounded-xl text-sm font-semibold border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                  quickFilter === key
+                    ? key === 'verify'
+                      ? 'bg-amber-100 text-amber-900 border-amber-300'
+                      : 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Assets List */}
@@ -696,7 +847,7 @@ export default function AssetManagementPage() {
             </div>
             <h3 className="text-xl font-bold text-gray-900 mb-2">No Assets Found</h3>
             <p className="text-gray-500">
-              {searchTerm || selectedCategory || selectedEmployee
+              {searchTerm || selectedCategory || selectedEmployee || quickFilter
                 ? 'Try adjusting your filters.'
                 : 'No assets have been added to this company yet.'}
             </p>
@@ -715,6 +866,11 @@ export default function AssetManagementPage() {
                   <span className={`px-3 py-1 rounded-full text-xs font-bold ${asset.assigned_to ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700'}`}>
                     {asset.assigned_to ? 'Assigned' : 'Available'}
                   </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 mb-4">
+                  <QuantityChip quantity={asset.quantity} />
+                  <StatusChip status={asset.status} />
                 </div>
 
                 <div className="space-y-3 mb-6">
@@ -867,31 +1023,12 @@ export default function AssetManagementPage() {
                               {branchCabins.length === 0 ? (
                                 <p className="text-xs text-gray-400 italic py-1">No cabins in this branch</p>
                               ) : (
-                                branchCabins.map(cabin => {
-                                  const cabinAssetCount = getCabinTotalAssetCount(cabin.id);
-                                  const isSelected = Number(selectedLocationId) === Number(cabin.id);
-                                  return (
-                                    <button
-                                      key={cabin.id}
-                                      onClick={() => setSelectedLocationId(cabin.id)}
-                                      className={`w-full text-left px-3 py-2 rounded-xl transition-all flex items-center justify-between text-xs font-medium ${
-                                        isSelected
-                                          ? 'bg-indigo-600 text-white shadow-md'
-                                          : 'bg-white hover:bg-gray-100 text-gray-700 border border-gray-200/60'
-                                      }`}
-                                    >
-                                      <div className="flex items-center gap-2 truncate">
-                                        <Layers className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-white' : 'text-indigo-500'}`} />
-                                        <span className="truncate font-semibold">{cabin.name}</span>
-                                      </div>
-                                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
-                                        isSelected ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-600'
-                                      }`}>
-                                        {cabinAssetCount} Assets
-                                      </span>
-                                    </button>
-                                  );
-                                })
+                                <FloorGroups
+                                  rooms={branchCabins}
+                                  selectedId={selectedLocationId}
+                                  onSelect={setSelectedLocationId}
+                                  getCount={getCabinTotalAssetCount}
+                                />
                               )}
                             </div>
                           </div>
@@ -911,31 +1048,13 @@ export default function AssetManagementPage() {
                             </span>
                           </div>
                           <div className="pl-4 border-l-2 border-gray-200 ml-2 space-y-1.5 mt-2">
-                            {locations.filter(l => !l.branch && (!branchSearchTerm.trim() || l.name?.toLowerCase().includes(branchSearchTerm.toLowerCase()))).map(cabin => {
-                              const cabinAssetCount = getCabinTotalAssetCount(cabin.id);
-                              const isSelected = Number(selectedLocationId) === Number(cabin.id);
-                              return (
-                                <button
-                                  key={cabin.id}
-                                  onClick={() => setSelectedLocationId(cabin.id)}
-                                  className={`w-full text-left px-3 py-2 rounded-xl transition-all flex items-center justify-between text-xs font-medium ${
-                                    isSelected
-                                      ? 'bg-indigo-600 text-white shadow-md'
-                                      : 'bg-white hover:bg-gray-100 text-gray-700 border border-gray-200/60'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2 truncate">
-                                    <Layers className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-white' : 'text-gray-400'}`} />
-                                    <span className="truncate font-semibold">{cabin.name}</span>
-                                  </div>
-                                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
-                                    isSelected ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-600'
-                                  }`}>
-                                    {cabinAssetCount} Assets
-                                  </span>
-                                </button>
-                              );
-                            })}
+                            <FloorGroups
+                              rooms={locations.filter(l => !l.branch && (!branchSearchTerm.trim() || l.name?.toLowerCase().includes(branchSearchTerm.toLowerCase())))}
+                              selectedId={selectedLocationId}
+                              onSelect={setSelectedLocationId}
+                              getCount={getCabinTotalAssetCount}
+                              muted
+                            />
                           </div>
                         </div>
                       )}
@@ -1021,6 +1140,12 @@ export default function AssetManagementPage() {
                             <div className="flex items-center gap-2 text-xs font-semibold text-indigo-600 mb-1">
                               <span>{cabinBranch ? cabinBranch.name : 'Branch'}</span>
                               <ChevronRight className="w-3.5 h-3.5 text-gray-400" />
+                              {selectedCabin.floor_details?.name && (
+                                <>
+                                  <span>{selectedCabin.floor_details.name}</span>
+                                  <ChevronRight className="w-3.5 h-3.5 text-gray-400" />
+                                </>
+                              )}
                               <span>{selectedCabin.name}</span>
                             </div>
                             <h2 className="text-2xl font-black text-gray-900 tracking-tight flex items-center gap-2.5">
@@ -1057,6 +1182,7 @@ export default function AssetManagementPage() {
                                       branch: selectedCabin.branch || '',
                                       purchase_date: '',
                                       notes: '',
+                                      quantity: '1',
                                     });
                                     setFileToUpload(null);
                                     setShowModal(true);
@@ -1075,7 +1201,7 @@ export default function AssetManagementPage() {
                           <div className="bg-indigo-50/60 rounded-xl p-3 border border-indigo-100/50">
                             <span className="text-[11px] font-bold text-indigo-600 uppercase tracking-wider block">Total Assets</span>
                             <span className="text-xl font-black text-indigo-950">
-                              {generalAssets.length + cabinMembers.reduce((acc, m) => acc + (m.assetsInCabin?.length || 0), 0)}
+                              {generalAssets.reduce((acc, a) => acc + assetQuantity(a), 0) + cabinMembers.reduce((acc, m) => acc + (m.assetsInCabin || []).reduce((n, a) => n + assetQuantity(a), 0), 0)}
                             </span>
                           </div>
                           <div className="bg-blue-50/60 rounded-xl p-3 border border-blue-100/50">
@@ -1149,13 +1275,18 @@ export default function AssetManagementPage() {
                                         {member.assetsInCabin.map(a => (
                                           <span
                                             key={a.id}
-                                            className="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-100 text-indigo-900 text-xs flex flex-col"
+                                            className="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-100 text-indigo-900 text-xs flex flex-col gap-1 max-w-full"
                                           >
-                                            <span className="font-semibold">{a.name}</span>
+                                            <span className="font-semibold break-words">{a.name}</span>
                                             <span className="text-[10px] text-indigo-600 font-medium">
                                               {a.classification || a.category_details?.name || 'Asset'}
                                               {a.serial_number ? ` • S/N: ${a.serial_number}` : ''}
                                             </span>
+                                            <span className="flex flex-wrap gap-1">
+                                              <QuantityChip quantity={a.quantity} />
+                                              <StatusChip status={a.status} />
+                                            </span>
+                                            {renderAssetActions(a)}
                                           </span>
                                         ))}
                                       </div>
@@ -1200,6 +1331,10 @@ export default function AssetManagementPage() {
                                     </span>
                                   </div>
                                   <div className="space-y-1 text-xs text-gray-500">
+                                    <div className="flex flex-wrap gap-1 pb-0.5">
+                                      <QuantityChip quantity={a.quantity} />
+                                      <StatusChip status={a.status} />
+                                    </div>
                                     <p className="text-indigo-600 font-semibold">{a.classification || a.category_details?.name || 'Uncategorized'}</p>
                                     {a.serial_number && (
                                       <p className="font-mono text-gray-600 text-[11px]">S/N: {a.serial_number}</p>
@@ -1220,6 +1355,9 @@ export default function AssetManagementPage() {
                                   </div>
                                 </div>
 
+                                {(canMoveAssets || canHandover) && (
+                                  <div className="pt-2 mt-2 border-t border-gray-100">{renderAssetActions(a)}</div>
+                                )}
                                 {canManageAssets && (
                                   <div className="flex items-center gap-2 pt-2 mt-2 border-t border-gray-100">
                                     <button
@@ -1307,6 +1445,27 @@ export default function AssetManagementPage() {
                       </select>
                       {errors.category && <p className="mt-1 text-sm text-red-500">{errors.category}</p>}
                     </div>
+
+                    {showQuantityField && (
+                      <div>
+                        <label htmlFor="asset-quantity" className="block text-sm font-semibold text-gray-700 mb-1.5">
+                          Quantity <span className="text-red-500">*</span>
+                        </label>
+                        <input
+                          id="asset-quantity"
+                          type="number"
+                          inputMode="numeric"
+                          min={1}
+                          step={1}
+                          name="quantity"
+                          value={formData.quantity}
+                          onChange={handleInputChange}
+                          aria-invalid={errors.quantity ? 'true' : undefined}
+                          className={`w-full px-4 py-2 bg-gray-50 border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/50 ${errors.quantity ? 'border-red-500' : 'border-gray-200'}`}
+                        />
+                        {errors.quantity && <p className="mt-1 text-sm text-red-500">{errors.quantity}</p>}
+                      </div>
+                    )}
 
                     <div>
                       <label className="block text-sm font-semibold text-gray-700 mb-1.5">
@@ -1491,7 +1650,7 @@ export default function AssetManagementPage() {
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Branch</label>
                 <select
                   value={locationFormData.branch}
-                  onChange={(e) => setLocationFormData({ ...locationFormData, branch: e.target.value })}
+                  onChange={(e) => setLocationFormData({ ...locationFormData, branch: e.target.value, floor: '' })}
                   className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/50 mb-4"
                 >
                   <option value="">-- No Branch (Floating) --</option>
@@ -1499,6 +1658,24 @@ export default function AssetManagementPage() {
                     <option key={b.id} value={b.id}>{b.name}</option>
                   ))}
                 </select>
+
+                <label htmlFor="location-floor" className="block text-sm font-medium text-gray-700 mb-1.5">Floor (Optional)</label>
+                <select
+                  id="location-floor"
+                  value={locationFormData.floor}
+                  onChange={(e) => setLocationFormData({ ...locationFormData, floor: e.target.value })}
+                  disabled={!locationFormData.branch}
+                  className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/50 mb-1 disabled:opacity-60"
+                >
+                  <option value="">-- No Floor --</option>
+                  {floors
+                    .filter(f => String(f.branch) === String(locationFormData.branch))
+                    .sort((x, y) => (x.level ?? 0) - (y.level ?? 0))
+                    .map(f => (
+                      <option key={f.id} value={f.id}>{f.name}</option>
+                    ))}
+                </select>
+                <p className="text-xs text-gray-500 mb-4">{locationFormData.branch ? 'Only floors of the selected branch are listed.' : 'Choose a branch to pick a floor.'}</p>
 
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Cabin Manager / Lead (Optional)</label>
                 <select
@@ -1627,6 +1804,65 @@ export default function AssetManagementPage() {
               </div>
             </div>
           </div>
+        )}
+
+        {viewMode === 'handovers' && showHandoversTab && (
+          <HandoversTab
+            company={companyFilter}
+            currentUserId={user?.id}
+            canAct={canHandover}
+            onChanged={refreshAll}
+          />
+        )}
+
+        {viewMode === 'log' && canViewLog && <ActivityLogTab company={companyFilter} />}
+
+        {showFloorModal && (
+          <FloorModal
+            branches={branches}
+            defaultBranchId={selectedBranchId}
+            onClose={() => setShowFloorModal(false)}
+            onSaved={() => {
+              setShowFloorModal(false);
+              fetchFloors();
+            }}
+          />
+        )}
+
+        {moveTarget && (
+          <MoveDialog
+            asset={moveTarget}
+            locations={locations}
+            onClose={() => setMoveTarget(null)}
+            onDone={() => {
+              setMoveTarget(null);
+              refreshAll();
+            }}
+          />
+        )}
+
+        {adjustTarget && (
+          <AdjustQuantityDialog
+            asset={adjustTarget}
+            onClose={() => setAdjustTarget(null)}
+            onDone={() => {
+              setAdjustTarget(null);
+              refreshAll();
+            }}
+          />
+        )}
+
+        {handoverTarget && (
+          <HandoverDialog
+            asset={handoverTarget}
+            employees={nonAdminEmployees}
+            locations={locations}
+            onClose={() => setHandoverTarget(null)}
+            onDone={() => {
+              setHandoverTarget(null);
+              refreshAll();
+            }}
+          />
         )}
 
       </main>
