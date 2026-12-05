@@ -3,13 +3,14 @@ import {
   Send, Paperclip, Search, MoreVertical, ArrowLeft, Users,
   MessageSquare, X, Check, CheckCheck, Loader2,
   RefreshCw, UserPlus, Info, Crown, FileText, Image, Film,
-  Music, Archive, File, Download, XCircle, Trash2, Reply, Pencil,
+  Music, Archive, File, Download, XCircle, Trash2, Reply, Pencil, Settings,
 } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../Components/layouts/Navbar';
 import { useChatChannel } from '../hooks/useChatChannel';
 import { useChatUnread } from '../context/ChatUnreadContext';
+import { openNotificationSettings } from '../utils/chatNotifySettings';
 import {
   getMentionTrigger,
   insertMentionToken,
@@ -1213,6 +1214,9 @@ const ChatPage = () => {
                 <ArrowLeft size={16} />
               </button>
               <span className="text-base font-bold text-slate-900 flex-1">Messages</span>
+              <button onClick={openNotificationSettings} title="Notification settings" aria-label="Notification settings" className="p-1.5 rounded-lg text-slate-400 hover:bg-indigo-50 hover:text-indigo-500 transition">
+                <Settings size={15} />
+              </button>
               <button onClick={() => setShowDirect(true)} title="New direct message" className="p-1.5 rounded-lg text-slate-400 hover:bg-indigo-50 hover:text-indigo-500 transition">
                 <UserPlus size={15} />
               </button>

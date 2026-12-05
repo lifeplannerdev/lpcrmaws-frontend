@@ -5,6 +5,11 @@ import { vi, describe, it, expect, beforeEach } from 'vitest';
 import ChatPopupHost from '../Components/chat/ChatPopupHost';
 import { getAckStatus } from '../utils/chatDisplay';
 import { mergeMessage } from '../hooks/useChatPopups';
+import {
+  openNotificationSettings,
+  reloadChatNotifySettings,
+  setChatNotifySetting,
+} from '../utils/chatNotifySettings';
 
 let userCb = {};
 let chatHandlers = {};
@@ -30,7 +35,9 @@ vi.mock('../context/PusherContext', () => ({
 vi.mock('../hooks/useUserChannel', () => ({
   useUserChannel: (cb = {}) => { userCb = { ...userCb, ...cb }; },
 }));
-vi.mock('react-hot-toast', () => ({ default: { success: vi.fn() } }));
+vi.mock('react-hot-toast', () => ({
+  default: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() }),
+}));
 vi.mock('../context/ChatUnreadContext', () => ({
   useChatUnread: () => ({
     conversations: [
@@ -61,6 +68,18 @@ const renderHost = () =>
   );
 
 const deliver = (msg) => act(async () => { userCb.onChatMessage(msg); });
+const reveal = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: /View and reply to Bob Stone/ }));
+};
+
+const notifications = [];
+class FakeNotification {
+  constructor(title, opts) {
+    notifications.push({ title, opts });
+  }
+  close() {}
+}
+FakeNotification.permission = 'granted';
 
 const memoryStorage = () => {
   const store = new Map();
@@ -74,6 +93,9 @@ const memoryStorage = () => {
 
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
+  reloadChatNotifySettings();
+  notifications.length = 0;
+  vi.stubGlobal('Notification', FakeNotification);
   userCb = {};
   chatHandlers = {};
   markRemote.mockClear();
@@ -101,12 +123,57 @@ beforeEach(() => {
 });
 
 describe('chat popups', () => {
-  it('shows a realtime popup card for a message from someone else', async () => {
+  it('shows only the sender in the popup, and the eye reveals the conversation', async () => {
     renderHost();
     await deliver(incoming());
+    expect(await screen.findByRole('alert', { name: /New message from Bob Stone/ })).toBeTruthy();
+    expect(screen.getByText(/in MEDIA TEAM/)).toBeTruthy();
+    expect(screen.queryByText('Good')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await reveal();
     expect(await screen.findByRole('dialog', { name: /MEDIA TEAM/ })).toBeTruthy();
     expect(screen.getByText('Good')).toBeTruthy();
-    expect(screen.getByText(/1 new message/)).toBeTruthy();
+
+    fireEvent.click(screen.getByTitle('Hide the conversation'));
+    expect(screen.queryByText('Good')).toBeNull();
+  });
+
+  it('shows message text in the card only when the preview setting is on', async () => {
+    setChatNotifySetting('preview', true);
+    renderHost();
+    await deliver(incoming());
+    expect(await screen.findByText(/· Good/)).toBeTruthy();
+  });
+
+  it('sends a native desktop notification with the sender only, plus the on-page popup', async () => {
+    renderHost();
+    await deliver(incoming());
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0].title).toBe('Bob Stone · MEDIA TEAM');
+    expect(notifications[0].opts.body).not.toContain('Good');
+  });
+
+  it('includes message text in the desktop notification only when preview is on', async () => {
+    setChatNotifySetting('preview', true);
+    renderHost();
+    await deliver(incoming());
+    expect(notifications[0].opts.body).toBe('Good');
+  });
+
+  it('respects the popups and desktop switches independently', async () => {
+    setChatNotifySetting('popups', false);
+    renderHost();
+    await deliver(incoming());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(notifications).toHaveLength(1);
+
+    setChatNotifySetting('popups', true);
+    setChatNotifySetting('desktop', false);
+    await deliver(incoming({ id: 950 }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(notifications).toHaveLength(1);
   });
 
   it('does not pop up for my own messages or for the conversation open in Chat', async () => {
@@ -127,6 +194,7 @@ describe('chat popups', () => {
   it('replies inline, marks the chat read, and shows sent → delivered → read ticks', async () => {
     renderHost();
     await deliver(incoming());
+    await reveal();
     const input = await screen.findByLabelText(/Reply to MEDIA TEAM/);
     fireEvent.change(input, { target: { value: 'On it' } });
     fireEvent.submit(input.closest('form'));
@@ -145,6 +213,8 @@ describe('chat popups', () => {
     renderHost();
     await deliver(incoming());
     expect(markRemote).not.toHaveBeenCalled();
+    await reveal();
+    expect(markRemote).not.toHaveBeenCalled();
     fireEvent.focus(await screen.findByLabelText(/Reply to MEDIA TEAM/));
     expect(markRemote).toHaveBeenCalledWith(30);
   });
@@ -153,6 +223,7 @@ describe('chat popups', () => {
     renderHost();
     await deliver(incoming());
     fireEvent.click(await screen.findByTitle('Turn into a floating bubble'));
+    expect(screen.queryByText('Good')).toBeNull(); // bubble never leaks message text
 
     const bubble = await screen.findByRole('button', { name: /Chat with MEDIA TEAM, 1 unread/ });
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -185,9 +256,39 @@ describe('chat popups', () => {
     renderHost();
     await deliver(incoming());
     fireEvent.click(await screen.findByTitle('Hide chat popups for 1 hour'));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
     await deliver(incoming({ id: 903 }));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(notifications).toHaveLength(1); // only the first, before muting
+  });
+
+  it('lets the user undo an accidental mute from the settings dialog', async () => {
+    renderHost();
+    await deliver(incoming());
+    fireEvent.click(await screen.findByTitle('Hide chat popups for 1 hour'));
+    act(() => openNotificationSettings());
+    expect(await screen.findByText(/Chat notifications are paused until/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Resume now' }));
+    expect(screen.queryByText(/Chat notifications are paused/)).toBeNull();
+    expect(localStorage.getItem('lp_chat_popups_mute_until')).toBeNull();
+
+    await deliver(incoming({ id: 960 }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+  });
+
+  it('can resume snoozed follow-up call alerts from the settings dialog', async () => {
+    localStorage.setItem('lp_followups_snooze_until', String(Date.now() + 15 * 60000));
+    reloadChatNotifySettings();
+    const resumed = vi.fn();
+    window.addEventListener('lp:followups-resume', resumed);
+    renderHost();
+    act(() => openNotificationSettings());
+    expect(await screen.findByText(/Follow-up call alerts are snoozed until/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Resume now' }));
+    expect(localStorage.getItem('lp_followups_snooze_until')).toBeNull();
+    expect(resumed).toHaveBeenCalledTimes(1);
+    window.removeEventListener('lp:followups-resume', resumed);
   });
 });
 
