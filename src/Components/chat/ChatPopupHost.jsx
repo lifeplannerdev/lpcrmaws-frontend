@@ -5,6 +5,8 @@ import {
   BellOff,
   Check,
   CheckCheck,
+  Eye,
+  EyeOff,
   ExternalLink,
   Loader2,
   Maximize2,
@@ -12,15 +14,16 @@ import {
   Minimize2,
   Minus,
   Send,
+  Settings,
   Users,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../context/AuthContext';
 import { useChatUnread } from '../../context/ChatUnreadContext';
 import { useChatPopups } from '../../hooks/useChatPopups';
+import NotificationSettingsDialog from './NotificationSettingsDialog';
+import { openNotificationSettings, resumeChat } from '../../utils/chatNotifySettings';
 import {
   getAckStatus,
   getConversationName,
@@ -92,9 +95,8 @@ function ThreadView({
   isGroup,
   myId,
   variant,
-  soundEnabled,
-  onToggleSound,
   onMute,
+  onHide,
   onMinimize,
   onRestore,
   onClose,
@@ -142,8 +144,8 @@ function ThreadView({
             {thread.unseen > 0 ? `${thread.unseen} new message${thread.unseen > 1 ? 's' : ''}` : 'Live chat'}
           </p>
         </div>
-        <button type="button" onClick={onToggleSound} className={iconBtn} title={soundEnabled ? 'Mute message tone' : 'Enable message tone'}>
-          {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5 opacity-70" />}
+        <button type="button" onClick={openNotificationSettings} className={iconBtn} title="Notification settings">
+          <Settings className="w-3.5 h-3.5" />
         </button>
         <button type="button" onClick={onMute} className={iconBtn} title="Hide chat popups for 1 hour">
           <BellOff className="w-3.5 h-3.5" />
@@ -158,9 +160,14 @@ function ThreadView({
             </button>
           </>
         ) : (
-          <button type="button" onClick={onMinimize} className={iconBtn} title="Turn into a floating bubble">
-            <Minimize2 className="w-3.5 h-3.5" />
-          </button>
+          <>
+            <button type="button" onClick={onHide} className={iconBtn} title="Hide the conversation">
+              <EyeOff className="w-3.5 h-3.5" />
+            </button>
+            <button type="button" onClick={onMinimize} className={iconBtn} title="Turn into a floating bubble">
+              <Minimize2 className="w-3.5 h-3.5" />
+            </button>
+          </>
         )}
         <button type="button" onClick={onOpenFull} className={iconBtn} title="Open in Chat">
           <ExternalLink className="w-3.5 h-3.5" />
@@ -238,8 +245,47 @@ function ThreadView({
   );
 }
 
+// ─── Sender-only card: no message text until the user clicks the eye ─────────
+function CollapsedCard({ thread, name, isGroup, showPreview, onReveal, onMinimize, onClose, onMute }) {
+  const last = thread.lastIncoming || thread.msgs[thread.msgs.length - 1];
+  const sender = getUserDisplayName(last?.sender) || name;
+  const iconBtn = 'p-1.5 rounded-md hover:bg-white/20 transition-colors text-white';
+  const count = thread.unseen || 1;
+  return (
+    <div
+      role="alert"
+      aria-label={`New message from ${sender}`}
+      className="bg-gradient-to-r from-indigo-600 to-violet-600 text-white rounded-2xl shadow-2xl ring-2 ring-indigo-400/20 px-3 py-2.5 flex items-center gap-2.5"
+    >
+      <div className="relative w-9 h-9 rounded-full bg-white/20 flex items-center justify-center text-[11px] font-bold shrink-0">
+        {getInitials(sender) || <MessageCircle className="w-4 h-4" />}
+        <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-indigo-600" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-bold leading-tight truncate">{sender}</p>
+        <p className="text-[11px] text-indigo-100 truncate">
+          {isGroup ? `in ${name} · ` : ''}
+          {showPreview && last ? getMessagePreview(last) : `${count} new message${count > 1 ? 's' : ''}`}
+        </p>
+      </div>
+      <button type="button" onClick={onReveal} className="p-2 rounded-lg bg-white/20 hover:bg-white/30 transition-colors" title="View and reply" aria-label={`View and reply to ${sender}`}>
+        <Eye className="w-4 h-4" />
+      </button>
+      <button type="button" onClick={onMute} className={iconBtn} title="Hide chat popups for 1 hour">
+        <BellOff className="w-3.5 h-3.5" />
+      </button>
+      <button type="button" onClick={onMinimize} className={iconBtn} title="Turn into a floating bubble">
+        <Minimize2 className="w-3.5 h-3.5" />
+      </button>
+      <button type="button" onClick={onClose} className={iconBtn} title="Dismiss">
+        <X className="w-4 h-4" />
+      </button>
+    </div>
+  );
+}
+
 // ─── Draggable bubble (with peek preview and expandable live panel) ───────────
-function DraggableBubble({ thread, index, name, isGroup, panelOpen, onToggle, children }) {
+function DraggableBubble({ thread, index, name, isGroup, showPreview, panelOpen, onToggle, children }) {
   const storageKey = `lp_chat_bubble_pos_${thread.convId}`;
   const [pos, setPos] = useState(() => {
     try {
@@ -371,7 +417,7 @@ function DraggableBubble({ thread, index, name, isGroup, panelOpen, onToggle, ch
         >
           <div className="bg-white rounded-2xl shadow-lg border border-slate-200 px-3 py-2">
             <p className="text-[11px] font-bold text-indigo-600 truncate">{getUserDisplayName(peek.sender)}</p>
-            <p className="text-xs text-slate-700 line-clamp-2 break-words">{getMessagePreview(peek)}</p>
+            <p className="text-xs text-slate-700 line-clamp-2 break-words">{showPreview ? getMessagePreview(peek) : 'New message'}</p>
           </div>
         </div>
       )}
@@ -420,11 +466,27 @@ export default function ChatPopupHost() {
     thread: t,
     ...describe(t),
     myId: user?.id,
-    soundEnabled: popups.soundEnabled,
-    onToggleSound: popups.toggleSound,
+    showPreview: popups.settings.preview,
     onMute: () => {
       popups.muteFor(60);
-      toast.success('Chat popups hidden for 1 hour');
+      toast(
+        (t) => (
+          <span className="flex items-center gap-3 text-sm">
+            Chat alerts paused for 1 hour
+            <button
+              type="button"
+              className="font-semibold text-indigo-600 underline"
+              onClick={() => {
+                resumeChat();
+                toast.dismiss(t.id);
+              }}
+            >
+              Undo
+            </button>
+          </span>
+        ),
+        { duration: 8000 }
+      );
     },
     onClose: () => popups.dismiss(t.convId),
     onOpenFull: () => popups.openFullChat(t.convId),
@@ -433,7 +495,14 @@ export default function ChatPopupHost() {
     onEngage: (v) => popups.setEngaged(t.convId, v),
   });
 
-  if (!user?.id || popups.threads.length === 0) return <style>{CSS}</style>;
+  if (!user?.id || popups.threads.length === 0) {
+    return (
+      <>
+        <style>{CSS}</style>
+        <NotificationSettingsDialog />
+      </>
+    );
+  }
 
   const cards = popups.threads.filter((t) => !t.minimized);
   const bubbles = popups.threads.filter((t) => t.minimized);
@@ -446,14 +515,26 @@ export default function ChatPopupHost() {
         <div className="lp-chat-stack fixed right-5 bottom-5 z-[9991] flex flex-col gap-3 items-end pointer-events-none w-[min(92vw,22rem)]">
           {cards.map((t) => (
             <div key={t.convId} className="lp-chat-pop pointer-events-auto w-full">
-              <ThreadView
-                {...common(t)}
-                variant="card"
-                onMinimize={() => {
-                  popups.setMinimized(t.convId, true);
-                  setOpenPanelId(null);
-                }}
-              />
+              {t.revealed ? (
+                <ThreadView
+                  {...common(t)}
+                  variant="card"
+                  onHide={() => popups.setRevealed(t.convId, false)}
+                  onMinimize={() => {
+                    popups.setMinimized(t.convId, true);
+                    setOpenPanelId(null);
+                  }}
+                />
+              ) : (
+                <CollapsedCard
+                  {...common(t)}
+                  onReveal={() => popups.setRevealed(t.convId, true)}
+                  onMinimize={() => {
+                    popups.setMinimized(t.convId, true);
+                    setOpenPanelId(null);
+                  }}
+                />
+              )}
             </div>
           ))}
         </div>
@@ -465,6 +546,7 @@ export default function ChatPopupHost() {
           thread={t}
           index={i}
           {...describe(t)}
+          showPreview={popups.settings.preview}
           panelOpen={activePanelId === t.convId}
           onToggle={() => setOpenPanelId((cur) => (cur === t.convId ? null : t.convId))}
         >
@@ -474,11 +556,12 @@ export default function ChatPopupHost() {
             onMinimize={() => setOpenPanelId(null)}
             onRestore={() => {
               setOpenPanelId(null);
-              popups.setMinimized(t.convId, false);
+              popups.setRevealed(t.convId, true);
             }}
           />
         </DraggableBubble>
       ))}
+      <NotificationSettingsDialog />
     </>
   );
 }

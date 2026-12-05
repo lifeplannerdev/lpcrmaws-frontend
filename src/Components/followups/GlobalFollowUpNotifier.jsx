@@ -304,6 +304,13 @@ export default function GlobalFollowUpNotifier() {
     };
   }, [isAuthenticated, canAccessFollowups, checkFollowUpAlerts, stopTabTitleAlert]);
 
+  // "Resume now" from the notification settings dialog: re-check immediately.
+  useEffect(() => {
+    const onResume = () => checkFollowUpAlerts(true);
+    window.addEventListener('lp:followups-resume', onResume);
+    return () => window.removeEventListener('lp:followups-resume', onResume);
+  }, [checkFollowUpAlerts]);
+
   // Clear title pulse when window is focused
   useEffect(() => {
     const handleFocus = () => {

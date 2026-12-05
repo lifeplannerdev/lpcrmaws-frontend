@@ -10,13 +10,17 @@ import {
   getUserDisplayName,
   playMessageTone,
 } from '../utils/chatDisplay';
+import {
+  getChatNotifySettings,
+  isChatMuted,
+  muteChatFor,
+  useChatNotifySettings,
+} from '../utils/chatNotifySettings';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
 export const MAX_THREADS = 4;
 export const MAX_MSGS = 30;
-const LS_SOUND = 'lp_chat_popups_sound';
-const LS_MUTE_UNTIL = 'lp_chat_popups_mute_until';
 
 function normalize(data) {
   return {
@@ -56,9 +60,8 @@ export function useChatPopups({ onOpenFullChat } = {}) {
   threadsRef.current = threads;
   const openSeqRef = useRef(0);
 
-  const [soundEnabled, setSoundEnabled] = useState(
-    () => localStorage.getItem(LS_SOUND) !== 'false'
-  );
+  const settings = useChatNotifySettings();
+  const openFullRef = useRef(null);
 
   const getToken = useCallback(
     async () => accessToken || (await refreshAccessToken?.()),
@@ -142,12 +145,44 @@ export function useChatPopups({ onOpenFullChat } = {}) {
       // The full chat page already shows this conversation.
       if (chatCtx?.getActiveConvId?.() === convId) return;
 
-      const muted = Date.now() < Number(localStorage.getItem(LS_MUTE_UNTIL) || 0);
+      const prefs = getChatNotifySettings();
       const existing = threadsRef.current[convId];
-      if (muted) {
+      if (isChatMuted(prefs)) {
         if (existing) patchThread(convId, (t) => ({ ...t, msgs: mergeMessage(t.msgs, msg) }));
         return;
       }
+
+      // Native desktop notification, in addition to the on-page popup.
+      // Only the sender is shown unless the user opted in to message text.
+      if (
+        prefs.desktop &&
+        typeof Notification !== 'undefined' &&
+        Notification.permission === 'granted'
+      ) {
+        try {
+          const conv = chatCtx?.conversations?.find((c) => c.id === convId);
+          const senderName = getUserDisplayName(data.sender);
+          const n = new Notification(
+            conv?.type === 'GROUP' ? `${senderName} · ${getConversationName(conv, user)}` : senderName,
+            {
+              body: prefs.preview ? getMessagePreview(msg) : 'Sent you a new message',
+              icon: '/favicon.ico',
+              tag: `chat-${convId}`,
+              renotify: true,
+            }
+          );
+          n.onclick = () => {
+            window.focus();
+            n.close();
+            openFullRef.current?.(convId);
+          };
+        } catch {
+          // ignore
+        }
+      }
+
+      if (prefs.sound && (prefs.popups || prefs.desktop)) playMessageTone();
+      if (!prefs.popups) return;
 
       const engaged = !!existing?.engaged;
       setThreads((prev) => {
@@ -163,6 +198,7 @@ export function useChatPopups({ onOpenFullChat } = {}) {
             convId,
             msgs: [msg],
             minimized: false,
+            revealed: false,
             unseen: 1,
             pulse: 1,
             engaged: false,
@@ -185,29 +221,6 @@ export function useChatPopups({ onOpenFullChat } = {}) {
 
       if (!existing) loadHistory(convId);
       if (engaged) chatCtx?.markConversationReadRemote?.(convId);
-
-      if (localStorage.getItem(LS_SOUND) !== 'false') playMessageTone();
-
-      if (
-        typeof document !== 'undefined' &&
-        document.hidden &&
-        typeof Notification !== 'undefined' &&
-        Notification.permission === 'granted'
-      ) {
-        try {
-          const conv = chatCtx?.conversations?.find((c) => c.id === convId);
-          const n = new Notification(
-            `${getUserDisplayName(data.sender)}${conv?.type === 'GROUP' ? ` · ${getConversationName(conv, user)}` : ''}`,
-            { body: getMessagePreview(msg), icon: '/favicon.ico', tag: `chat-${convId}` }
-          );
-          n.onclick = () => {
-            window.focus();
-            n.close();
-          };
-        } catch {
-          // ignore
-        }
-      }
     },
     [chatCtx, loadHistory, patchThread, post, user]
   );
@@ -354,18 +367,17 @@ export function useChatPopups({ onOpenFullChat } = {}) {
   );
 
   const muteFor = useCallback((minutes) => {
-    localStorage.setItem(LS_MUTE_UNTIL, String(Date.now() + minutes * 60000));
+    muteChatFor(minutes);
     setThreads({});
   }, []);
 
-  const toggleSound = useCallback(() => {
-    setSoundEnabled((prev) => {
-      const next = !prev;
-      localStorage.setItem(LS_SOUND, String(next));
-      if (next) playMessageTone();
-      return next;
-    });
-  }, []);
+  // The eye button: reveal (or hide again) the conversation inside the popup.
+  const setRevealed = useCallback(
+    (convId, revealed) => patchThread(convId, (t) => ({ ...t, revealed, minimized: false })),
+    [patchThread]
+  );
+
+  openFullRef.current = openFullChat;
 
   const list = useMemo(
     () => Object.values(threads).sort((a, b) => a.openedAt - b.openedAt),
@@ -374,8 +386,8 @@ export function useChatPopups({ onOpenFullChat } = {}) {
 
   return {
     threads: list,
-    soundEnabled,
-    toggleSound,
+    settings,
+    setRevealed,
     sendReply,
     retryReply,
     setMinimized,

@@ -1,7 +1,8 @@
 // Components/layouts/NotificationBell.jsx
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, CheckCheck, Trash2, ClipboardList, UserPlus, MessageSquare, FileText, AlertTriangle } from 'lucide-react';
+import { Bell, CheckCheck, Trash2, ClipboardList, UserPlus, MessageSquare, FileText, AlertTriangle, Settings } from 'lucide-react';
+import { openNotificationSettings } from '../../utils/chatNotifySettings';
 
 const iconMap = {
   task: <ClipboardList size={14} className="text-indigo-500" />,
@@ -79,7 +80,15 @@ const NotificationBell = ({ notifications, unreadCount, onClearNotifications, on
         <div className="absolute right-0 top-11 w-80 bg-white rounded-xl shadow-2xl border border-gray-100 z-[9999] overflow-hidden">
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
-            <span className="text-sm font-bold text-gray-900">Notifications</span>
+            <span className="text-sm font-bold text-gray-900 flex-1">Notifications</span>
+            <button
+              onClick={() => { setOpen(false); openNotificationSettings(); }}
+              title="Notification settings"
+              aria-label="Notification settings"
+              className="p-1.5 mr-1 rounded-md text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition"
+            >
+              <Settings size={14} />
+            </button>
             {notifications.length > 0 && (
               <button
                 onClick={onClearNotifications}
