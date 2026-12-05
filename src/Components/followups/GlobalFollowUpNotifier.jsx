@@ -420,6 +420,14 @@ export default function GlobalFollowUpNotifier() {
   const floatingItems = alertsData?.imminent || alertsData?.overdue || [];
   const currentFloating = floatingItems[floatingIndex] || floatingItems[0];
 
+  // Lets the chat popup stack step above this card instead of covering it.
+  const floatingVisible = !!(isFloatingOpen && currentFloating && !isBigModalOpen);
+  useEffect(() => {
+    if (floatingVisible) document.body.setAttribute('data-followup-card', '1');
+    else document.body.removeAttribute('data-followup-card');
+    return () => document.body.removeAttribute('data-followup-card');
+  }, [floatingVisible]);
+
   return (
     <>
       {/* 1. Large Document Registry-Style Centered Login Modal */}

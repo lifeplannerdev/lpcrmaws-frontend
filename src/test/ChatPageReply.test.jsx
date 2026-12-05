@@ -29,6 +29,7 @@ vi.mock('../Components/layouts/Navbar', () => ({
 
 vi.mock('react-router-dom', () => ({
   useNavigate: () => vi.fn(),
+  useLocation: () => ({ pathname: '/chat', state: null }),
 }));
 
 const CONVERSATIONS = [

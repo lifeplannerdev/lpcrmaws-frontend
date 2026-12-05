@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useAuth } from './AuthContext';
 import { useUserChannel } from '../hooks/useUserChannel';
+import { usePusher } from './PusherContext';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
@@ -15,6 +16,8 @@ export const ChatUnreadProvider = ({ children }) => {
   const conversationsRef = useRef([]);
   conversationsRef.current = conversations;
   const loadedUserIdRef = useRef(null);
+  const { isReady: pusherReady } = usePusher() || {};
+  const hasBeenReadyRef = useRef(false);
 
   const getToken = useCallback(async () => {
     return accessToken || await refreshAccessToken();
@@ -55,6 +58,15 @@ export const ChatUnreadProvider = ({ children }) => {
     }
   }, [user?.id, loadConversations]);
 
+  // After a realtime reconnect, events sent while offline are gone: resync from the server.
+  useEffect(() => {
+    if (!pusherReady) return;
+    if (hasBeenReadyRef.current) loadConversations(true);
+    hasBeenReadyRef.current = true;
+  }, [pusherReady, loadConversations]);
+
+  const getActiveConvId = useCallback(() => activeConvIdRef.current, []);
+
   const setActiveConvId = useCallback((convId) => {
     activeConvIdRef.current = convId ?? null;
   }, []);
@@ -65,6 +77,27 @@ export const ChatUnreadProvider = ({ children }) => {
       prev.map((c) => (c.id === convId ? { ...c, unread_count: 0, unread_mention_count: 0 } : c))
     );
   }, []);
+
+  // Clears the badge locally and tells the server, so a reload cannot resurrect it.
+  const markConversationReadRemote = useCallback(
+    async (convId) => {
+      if (!convId) return;
+      markConversationRead(convId);
+      try {
+        const token = await getToken();
+        if (!token) return;
+        await fetch(`${API_BASE_URL}/read/`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ conversation_id: convId }),
+        });
+      } catch {
+        // next conversations reload re-syncs
+      }
+    },
+    [getToken, markConversationRead]
+  );
 
   const handleIncomingUserChatMessage = useCallback(
     (data) => {
@@ -164,6 +197,8 @@ export const ChatUnreadProvider = ({ children }) => {
       loadConversations,
       markConversationRead,
       setActiveConvId,
+      getActiveConvId,
+      markConversationReadRemote,
       unreadUsersCount,
       totalUnreadMessages,
     }),
@@ -174,6 +209,8 @@ export const ChatUnreadProvider = ({ children }) => {
       loadConversations,
       markConversationRead,
       setActiveConvId,
+      getActiveConvId,
+      markConversationReadRemote,
       unreadUsersCount,
       totalUnreadMessages,
     ]

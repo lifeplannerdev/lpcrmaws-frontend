@@ -5,7 +5,7 @@ import {
   RefreshCw, UserPlus, Info, Crown, FileText, Image, Film,
   Music, Archive, File, Download, XCircle, Trash2, Reply, Pencil,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../Components/layouts/Navbar';
 import { useChatChannel } from '../hooks/useChatChannel';
@@ -541,6 +541,7 @@ const GroupInfoPanel = ({
 
 const ChatPage = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, accessToken, refreshAccessToken } = useAuth();
 
   const chatUnreadCtx = useChatUnread();
@@ -743,6 +744,18 @@ const ChatPage = () => {
       if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
     };
   }, []);
+
+  // Opened from a chat popup / bubble: jump straight to that conversation.
+  const requestedConvId = location.state?.openConvId;
+  useEffect(() => {
+    if (!requestedConvId) return;
+    const target = conversations.find((c) => c.id === requestedConvId);
+    if (target) {
+      setSelectedConv(target);
+      setMobileView('chat');
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [requestedConvId, conversations]);
 
   useEffect(() => {
     setActiveConvId?.(selectedConv?.id ?? null);
