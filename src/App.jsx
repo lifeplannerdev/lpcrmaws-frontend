@@ -56,6 +56,7 @@ import GmailCallbackPage from "./Pages/GmailCallbackPage.jsx";
 import DocumentExpiryNotifier from "./Components/dashboard/DocumentExpiryNotifier.jsx";
 import GlobalReminderNotifier from "./Components/reminders/GlobalReminderNotifier.jsx";
 import GlobalFollowUpNotifier from "./Components/followups/GlobalFollowUpNotifier.jsx";
+import ChatPopupHost from "./Components/chat/ChatPopupHost.jsx";
 import FdsDashboard from './Pages/FDS/FdsDashboard.jsx';
 import FdsEnquiryPage from './Pages/FDS/FdsEnquiryPage.jsx';
 import FdsTrialPage from './Pages/FDS/FdsTrialPage.jsx';
@@ -129,6 +130,7 @@ export default function App() {
       <DocumentExpiryNotifier />
       <GlobalReminderNotifier />
       <GlobalFollowUpNotifier />
+      {isAuthenticated && <ChatPopupHost />}
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/verify-receipt/:token" element={<ReceiptVerifyPage />} />

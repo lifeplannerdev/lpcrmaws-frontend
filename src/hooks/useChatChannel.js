@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { usePusher } from '../context/PusherContext';
+import { acquireChatChannel, releaseChatChannel } from '../utils/chatChannelRefs';
 
 // Call this inside your chat page/component
 // onNewMessage: (messageData) => void
@@ -27,33 +28,21 @@ export const useChatChannel = (conversationId, onNewMessage, onMessagesDelivered
   useEffect(() => {
     if (!isReady || !pusher || !conversationId) return;
 
-    const channelName = `private-chat-${conversationId}`;
-    channelRef.current = pusher.subscribe(channelName);
+    const channel = acquireChatChannel(pusher, conversationId);
+    channelRef.current = channel;
 
-    channelRef.current.bind('new-message', (data) => {
-      onNewMessageRef.current?.(data);
-    });
-
-    channelRef.current.bind('messages-delivered', (data) => {
-      onMessagesDeliveredRef.current?.(data);
-    });
-
-    channelRef.current.bind('messages-read', (data) => {
-      onMessagesReadRef.current?.(data);
-    });
-
-    channelRef.current.bind('message-deleted', (data) => {
-      onMessageDeletedRef.current?.(data);
-    });
-
-    channelRef.current.bind('group-updated', (data) => {
-      onGroupUpdatedRef.current?.(data);
-    });
+    const handlers = {
+      'new-message': (data) => onNewMessageRef.current?.(data),
+      'messages-delivered': (data) => onMessagesDeliveredRef.current?.(data),
+      'messages-read': (data) => onMessagesReadRef.current?.(data),
+      'message-deleted': (data) => onMessageDeletedRef.current?.(data),
+      'group-updated': (data) => onGroupUpdatedRef.current?.(data),
+    };
+    Object.entries(handlers).forEach(([evt, fn]) => channel.bind(evt, fn));
 
     return () => {
-      channelRef.current?.unbind_all();
-      pusher.unsubscribe(channelName);
+      Object.entries(handlers).forEach(([evt, fn]) => channel.unbind(evt, fn));
+      releaseChatChannel(pusher, conversationId);
     };
   }, [isReady, pusher, conversationId]);
 };
-
