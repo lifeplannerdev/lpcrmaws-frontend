@@ -9,6 +9,10 @@ import {
   Search, Loader2, Edit, FileSpreadsheet, Paperclip
 } from 'lucide-react';
 import SpreadsheetView from '../Components/leads/SpreadsheetView';
+import {
+  FILL_MESSAGE, todayIST, editableHalves, eveningMissing, parseLeadReport,
+  draftKey, readDraft, saveDraft, dropDraft, sameAsSent,
+} from '../utils/reportRules';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
@@ -19,24 +23,17 @@ const ALLOWED_EXCEL_TYPES = [
 ];
 const ALLOWED_EXCEL_EXT = /\.(xls|xlsx)$/i;
 
-function getLocalYYYYMMDD() {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 function formatHeaderDate(date) {
   return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+// Noon keeps the calendar day whatever the browser's time zone is.
 function getTodayDate() {
-  return new Date();
+  return new Date(`${todayIST()}T12:00:00`);
 }
 
 function getYesterdayDate() {
-  const d = new Date();
+  const d = getTodayDate();
   if (d.getDay() === 1) {
     d.setDate(d.getDate() - 2);
   } else {
@@ -46,7 +43,7 @@ function getYesterdayDate() {
 }
 
 function getNextWorkingDate() {
-  const d = new Date();
+  const d = getTodayDate();
   if (d.getDay() === 6) {
     d.setDate(d.getDate() + 2);
   } else {
@@ -82,10 +79,7 @@ function SalesDailyAgendaGrid({ formData, setFormData, authFetch, isEditing = fa
 
   useEffect(() => {
     if (!isEditing) {
-      const existing = parseExistingLeads();
-      if (!existing || existing.length === 0) {
-        fetchFresh();
-      }
+      fetchFresh(parseExistingLeads());
     }
   }, [isEditing]);
 
@@ -185,21 +179,14 @@ function FormFields({
   morningHeading, 
   eveningHeading, 
   nextDayHeading,
-  isEditing = false 
+  isEditing = false,
+  open = { report: true, agenda: true },
 }) {
   const completionPercentage = (() => {
     let score = 0;
     if (formData.next_day_agenda && formData.next_day_agenda.trim().length > 0) score += 50;
     if (hasLeadsAccess) {
-      let hasLeads = false;
-      try {
-        if (formData.report_text && formData.report_text.trim().startsWith('[')) {
-          const parsed = JSON.parse(formData.report_text.trim());
-          if (Array.isArray(parsed) && parsed.length > 0) hasLeads = true;
-        }
-      } catch (e) {}
-      const hasExtra = formData.extraReportText && formData.extraReportText.trim().length > 0;
-      if (hasLeads || hasExtra) score += 50;
+      if (formData.extraReportText?.trim()) score += 50;
     } else {
       if (formData.report_text && formData.report_text.trim().length > 0) score += 50;
     }
@@ -248,15 +235,18 @@ function FormFields({
         <span className="text-sm font-medium text-gray-800">{formData.report_heading || eveningHeading}</span>
       </div>
       
-      {hasLeadsAccess ? (
+      {!open.report ? (
+        <p className="text-sm text-gray-600">This part is closed and will not change.</p>
+      ) : hasLeadsAccess ? (
         <div className="bg-white/50 border border-emerald-100 rounded-lg p-3">
           <span className="block text-xs font-semibold text-emerald-800 uppercase mb-1">Daily Leads Snapshot</span>
           <SalesDailyAgendaGrid formData={formData} setFormData={setFormData} authFetch={authFetch} isEditing={isEditing} />
           <p className="text-emerald-700/70 text-xs mt-2 mb-3 text-center">Snapshot is automatically attached to your report.</p>
           
           <div className="border-t border-emerald-200 pt-3 mt-2">
-            <label className="block text-xs font-semibold text-emerald-800 uppercase mb-1">Additional Report Details</label>
+            <label htmlFor="evening-report" className="block text-xs font-semibold text-emerald-800 uppercase mb-1">Evening report (required)</label>
             <textarea
+              id="evening-report"
               name="extraReportText" value={formData.extraReportText || ''}
               onChange={handleInputChange} rows={6}
               placeholder="Describe your daily activities..."
@@ -266,8 +256,9 @@ function FormFields({
         </div>
       ) : (
         <div className="bg-white/50 border border-emerald-100 rounded-lg p-3">
-          <label className="block text-xs font-semibold text-emerald-800 uppercase mb-1">Report Details</label>
+          <label htmlFor="evening-report" className="block text-xs font-semibold text-emerald-800 uppercase mb-1">Report Details</label>
           <textarea
+            id="evening-report"
             name="report_text" value={formData.report_text || ''}
             onChange={handleInputChange} rows={8}
             placeholder="Describe your daily activities..."
@@ -288,15 +279,20 @@ function FormFields({
         <span className="block text-xs font-semibold text-teal-800 uppercase mb-1">Heading</span>
         <span className="text-sm font-medium text-gray-800">{formData.agenda_heading || nextDayHeading}</span>
       </div>
+      {!open.agenda ? (
+        <p className="text-sm text-gray-600">This part is closed and will not change.</p>
+      ) : (
       <div className="bg-white/50 border border-teal-100 rounded-lg p-3">
-        <label className="block text-xs font-semibold text-teal-800 uppercase mb-1">Agenda Details</label>
+        <label htmlFor="agenda-details" className="block text-xs font-semibold text-teal-800 uppercase mb-1">Agenda Details</label>
         <textarea
+          id="agenda-details"
           name="next_day_agenda" value={formData.next_day_agenda || ''}
           onChange={handleInputChange} rows={8}
           placeholder="Plan for your next working day..."
           className="w-full px-3.5 py-2.5 border border-teal-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 text-sm leading-relaxed min-h-[200px] resize-y"
         />
       </div>
+      )}
     </div>
   </div>
   );
@@ -395,6 +391,9 @@ export default function MyReportsPage() {
 
   const [morningAgendaHeading, setMorningAgendaHeading] = useState('');
 
+  const open = editableHalves(showEditModal ? editingReport : null);
+  const boxMissing = eveningMissing({ hasLeadsAccess, reportOpen: open.report, text: formData.extraReportText });
+
   useEffect(() => {
     if (showCreateModal || showEditModal) {
       const fetchAgenda = async () => {
@@ -404,7 +403,7 @@ export default function MyReportsPage() {
             if (editingReport.id) params.set('exclude_id', editingReport.id);
             if (editingReport.report_date) params.set('before_date', editingReport.report_date);
           } else {
-            params.set('before_date', getLocalYYYYMMDD());
+            params.set('before_date', todayIST());
           }
           const data = await fetchWithAuth(`${API_BASE_URL}/reports/next-day-agenda/?${params.toString()}`);
           setMorningAgendaText(data?.next_day_agenda || 'No agenda was submitted for today.');
@@ -580,25 +579,24 @@ export default function MyReportsPage() {
     attached_files: []
   });
 
+  useEffect(() => {
+    if (!showCreateModal && !showEditModal) return;
+    const { report_text, extraReportText, next_day_agenda, keptLeads, base, unsure } = formData;
+    saveDraft(
+      draftKey(user?.id, showEditModal && editingReport ? `edit-${editingReport.id}` : todayIST()),
+      { report_text, extraReportText, next_day_agenda, keptLeads, base, unsure },
+    );
+  }, [formData, showCreateModal, showEditModal]);
+
   const validateForm = () => {
     const newErrors = {};
     if (!formData.name?.trim()) newErrors.name = 'Name is required';
-    let isReportEmpty = false;
-    if (hasLeadsAccess) {
-      const hasExtra = !!formData.extraReportText?.trim();
-      let hasLeads = false;
-      try {
-        if (formData.report_text && formData.report_text.trim().startsWith('[')) {
-          const parsed = JSON.parse(formData.report_text.trim());
-          if (Array.isArray(parsed) && parsed.length > 0) hasLeads = true;
-        }
-      } catch (e) {}
-      isReportEmpty = !hasExtra && !hasLeads;
-    } else {
-      isReportEmpty = !formData.report_text?.trim();
-    }
-    if (isReportEmpty && !formData.next_day_agenda?.trim()) {
-      newErrors.submit = 'You must submit either an agenda or a report.';
+    if (eveningMissing({ hasLeadsAccess, reportOpen: open.report, text: formData.extraReportText })) {
+      newErrors.submit = FILL_MESSAGE;
+    } else if (!hasLeadsAccess) {
+      const written = open.report && formData.report_text?.trim();
+      const planned = open.agenda && formData.next_day_agenda?.trim();
+      if (!written && !planned) newErrors.submit = 'You must submit either an agenda or a report.';
     }
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
@@ -609,43 +607,77 @@ export default function MyReportsPage() {
     submitData.append('name', formData.name);
     submitData.append('report_date', formData.report_date);
     
-    const repHeading = isEditing ? (formData.report_heading || eveningHeading) : eveningHeading;
-    const agnHeading = isEditing ? (formData.agenda_heading || nextDayHeading) : nextDayHeading;
-    submitData.append('report_heading', repHeading);
-    submitData.append('agenda_heading', agnHeading);
-    
-    let finalReportText = formData.report_text;
-    if (hasLeadsAccess) {
-      finalReportText = `[Daily Leads Snapshot]\n${formData.report_text || '[]'}\n\n[Evening Report]\n${formData.extraReportText || ''}`;
+    if (open.report) {
+      submitData.append('report_heading', isEditing ? (formData.report_heading || eveningHeading) : eveningHeading);
+      const block = (leads, text) => `[Daily Leads Snapshot]\n${leads}\n\n[Evening Report]\n${text}`;
+      let finalReportText = formData.report_text;
+      if (hasLeadsAccess) finalReportText = block(formData.report_text || '[]', formData.extraReportText || '');
+      // Someone who has since lost lead access keeps the leads the report already holds.
+      else if (formData.keptLeads) finalReportText = block(formData.keptLeads, formData.report_text || '');
+      if (finalReportText) submitData.append('report_text', finalReportText);
     }
-    if (finalReportText) submitData.append('report_text', finalReportText);
-    if (formData.next_day_agenda) submitData.append('next_day_agenda', formData.next_day_agenda);
+    if (open.agenda) {
+      submitData.append('agenda_heading', isEditing ? (formData.agenda_heading || nextDayHeading) : nextDayHeading);
+      if (formData.next_day_agenda) submitData.append('next_day_agenda', formData.next_day_agenda);
+    }
     formData.attached_files.forEach((file) => submitData.append('attached_files', file));
     return submitData;
+  };
+
+  const currentDraftKey = () => draftKey(user?.id, showEditModal && editingReport ? `edit-${editingReport.id}` : todayIST());
+
+  const errorMessage = async (response, fallback) => {
+    const data = await response.json().catch(() => ({}));
+    return data.detail || Object.values(data).flat()[0] || fallback;
+  };
+
+  const finishSend = () => {
+    dropDraft(currentDraftKey());
+    setShowCreateModal(false);
+    setShowEditModal(false);
+    setEditingReport(null);
+    setFormData(resetForm());
+    setErrors({});
+    fetchReports();
+  };
+
+  const myLatest = async () => {
+    const data = await fetchWithAuth(`${API_BASE_URL}/reports/my/?`);
+    return data.results || data || [];
   };
 
   const handleSubmit = async () => {
     if (!validateForm()) return;
     setSubmitting(true);
     try {
-      let token = accessToken || await refreshAccessToken();
+      const body = buildFormData(false);
+      const sent = { text: body.get('report_text') || '', agenda: body.get('next_day_agenda') || '' };
+      // With no answer the server may still have saved it, so look before sending again.
+      if (formData.unsure) {
+        const found = sameAsSent(await myLatest(), formData.report_date, formData.unsure);
+        if (found) {
+          if (formData.unsure.text === sent.text && formData.unsure.agenda === sent.agenda) return finishSend();
+          throw new Error('Your earlier send did arrive. Open it from the list and use Edit to change it.');
+        }
+      }
+      const token = accessToken || await refreshAccessToken();
       if (!token) throw new Error('Authentication required');
 
-      const response = await fetch(`${API_BASE_URL}/reports/create/`, {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}` },
-        body: buildFormData(false),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || 'Failed to create report');
+      let response;
+      try {
+        response = await fetch(`${API_BASE_URL}/reports/create/`, {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${token}` },
+          body,
+        });
+      } catch (lost) {
+        setFormData(prev => ({ ...prev, unsure: sent }));
+        const found = await myLatest().then((list) => sameAsSent(list, formData.report_date, sent), () => undefined);
+        if (found) return finishSend();
+        throw lost;
       }
-
-      setShowCreateModal(false);
-      setFormData(resetForm());
-      setErrors({});
-      fetchReports();
+      if (!response.ok) throw new Error(await errorMessage(response, 'Failed to create report'));
+      finishSend();
     } catch (err) {
       console.error('Error creating report:', err);
       setErrors({ submit: err.message || 'Failed to create report' });
@@ -654,9 +686,16 @@ export default function MyReportsPage() {
     }
   };
 
+  const openCreate = () => {
+    setEditingReport(null);
+    setFormData({ ...resetForm(), ...readDraft(draftKey(user?.id, todayIST())) });
+    setShowCreateModal(true);
+  };
+
   const handleEdit = (report) => {
-    if (report.status !== 'pending' && report.status !== 'rejected') {
-      alert('Only pending or rejected reports can be edited');
+    const halves = editableHalves(report);
+    if (!halves.report && !halves.agenda) {
+      alert('This report can no longer be edited.');
       return;
     }
     setEditingReport(report);
@@ -724,8 +763,13 @@ export default function MyReportsPage() {
       agenda_heading: report.agenda_heading || nextDayHeading,
       report_date: report.report_date,
       next_day_agenda: report.next_day_agenda || '',
-      attached_files: []
+      keptLeads: hasLeadsAccess ? '' : (parseLeadReport(rawText)?.leads || ''),
+      base: report.updated_at,
+      attached_files: [],
     });
+    const kept = readDraft(draftKey(user?.id, `edit-${report.id}`));
+    // A draft of an older version of the report would undo changes made elsewhere.
+    if (kept && kept.base === report.updated_at) setFormData(prev => ({ ...prev, ...kept }));
     setShowEditModal(true);
   };
 
@@ -736,22 +780,25 @@ export default function MyReportsPage() {
       let token = accessToken || await refreshAccessToken();
       if (!token) throw new Error('Authentication required');
 
+      const body = buildFormData(true);
+      // A file that arrived with an earlier try, whose answer was lost, is not sent twice.
+      if (formData.attached_files.length) {
+        const current = await fetchWithAuth(`${API_BASE_URL}/reports/${editingReport.id}/`).catch(() => null);
+        const had = new Set((editingReport.attachments || []).map((a) => a.id));
+        const arrived = new Set((current?.attachments || []).filter((a) => !had.has(a.id)).map((a) => a.original_filename));
+        if (arrived.size) {
+          body.delete('attached_files');
+          formData.attached_files.filter((f) => !arrived.has(f.name)).forEach((f) => body.append('attached_files', f));
+        }
+      }
+
       const response = await fetch(`${API_BASE_URL}/reports/${editingReport.id}/edit/`, {
         method: 'PATCH',
         headers: { 'Authorization': `Bearer ${token}` },
-        body: buildFormData(true),
+        body,
       });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || 'Failed to update report');
-      }
-
-      setShowEditModal(false);
-      setEditingReport(null);
-      setFormData(resetForm());
-      setErrors({});
-      fetchReports();
+      if (!response.ok) throw new Error(await errorMessage(response, 'Failed to update report'));
+      finishSend();
     } catch (err) {
       console.error('Error updating report:', err);
       setErrors({ submit: err.message || 'Failed to update report' });
@@ -854,7 +901,7 @@ export default function MyReportsPage() {
             <div className="flex items-center gap-4">
               <CompanySwitcher activeCompany={companyFilter} onChange={setCompanyFilter} />
               <button
-                onClick={() => setShowCreateModal(true)}
+                onClick={openCreate}
                 className="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-xl font-semibold shadow-lg hover:shadow-xl transform hover:-translate-y-0.5 transition-all"
               >
                 <Plus className="w-5 h-5" /> New Report
@@ -908,7 +955,7 @@ export default function MyReportsPage() {
             </p>
             {!searchTerm && filter === 'all' && (
               <button
-                onClick={() => setShowCreateModal(true)}
+                onClick={openCreate}
                 className="inline-flex items-center gap-2 px-6 py-3 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 transition-colors"
               >
                 <Plus className="w-5 h-5" /> Create First Report
@@ -959,7 +1006,7 @@ export default function MyReportsPage() {
                     </div>
                   </div>
                   <div className="flex gap-2">
-                    {(report.status === 'pending' || report.status === 'rejected') && (
+                    {(editableHalves(report).report || editableHalves(report).agenda) && (
                       <button onClick={() => handleEdit(report)} className="p-2 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 hover:text-blue-700 transition-colors" title="Edit report">
                         <Edit className="w-5 h-5" />
                       </button>
@@ -1011,10 +1058,11 @@ export default function MyReportsPage() {
                   <button type="button" onClick={() => { setShowCreateModal(false); setErrors({}); setFormData(resetForm()); }} disabled={submitting} className="px-6 py-2.5 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-semibold transition-colors">
                     Cancel
                   </button>
-                  <button type="button" onClick={handleSubmit} disabled={submitting} className="px-6 py-2.5 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-lg hover:shadow-lg font-semibold flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed transition-all">
+                  <button type="button" onClick={handleSubmit} disabled={submitting || boxMissing} className="px-6 py-2.5 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-lg hover:shadow-lg font-semibold flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed transition-all">
                     {submitting ? <><Loader2 className="w-5 h-5 animate-spin" />Submitting...</> : <><Send className="w-5 h-5" />Submit Report</>}
                   </button>
                 </div>
+                {boxMissing && <p className="mt-2 text-right text-sm text-red-600">{FILL_MESSAGE}</p>}
               </div>
             </div>
           </div>
@@ -1045,6 +1093,7 @@ export default function MyReportsPage() {
                   eveningHeading={formData.report_heading || eveningHeading} 
                   nextDayHeading={formData.agenda_heading || nextDayHeading} 
                   isEditing={true}
+                  open={open}
                 />
 
                 {editingReport?.attachments?.length > 0 && (
@@ -1093,10 +1142,11 @@ export default function MyReportsPage() {
                   <button type="button" onClick={() => { setShowEditModal(false); setEditingReport(null); setErrors({}); setFormData(resetForm()); }} disabled={submitting} className="px-6 py-2.5 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-semibold transition-colors">
                     Cancel
                   </button>
-                  <button type="button" onClick={handleUpdate} disabled={submitting} className="px-6 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-lg hover:shadow-lg font-semibold flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed transition-all">
+                  <button type="button" onClick={handleUpdate} disabled={submitting || boxMissing} className="px-6 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-lg hover:shadow-lg font-semibold flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed transition-all">
                     {submitting ? <><Loader2 className="w-5 h-5 animate-spin" />Updating...</> : <><Edit className="w-5 h-5" />Update Report</>}
                   </button>
                 </div>
+                {boxMissing && <p className="mt-2 text-right text-sm text-red-600">{FILL_MESSAGE}</p>}
               </div>
             </div>
           </div>
