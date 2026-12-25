@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
-  todayIST, editableHalves, eveningMissing, parseLeadReport, draftKey, readDraft, saveDraft, dropDraft, sameAsSent,
+  todayIST, editableHalves, eveningMissing, parseLeadReport, draftKey, readDraft, saveDraft, dropDraft, sameAsSent, purgeDrafts, forgetDraftLeads,
 } from '../utils/reportRules';
 
 describe('report rules', () => {
@@ -36,5 +36,13 @@ describe('report rules', () => {
     const reports = [{ id: 9, report_date: '2026-12-25', report_text: 'once', next_day_agenda: 'kept' }];
     expect(sameAsSent(reports, '2026-12-25', { text: 'once \r\n' })).toBe(9);
     expect(sameAsSent(reports, '2026-12-25', { text: 'once', agenda: 'other' })).toBeUndefined();
+  });
+  it('drops yesterday\'s unsent drafts, and lead data at logout but not the text', () => {
+    saveDraft(draftKey(7, '2026-12-24'), { extraReportText: 'old' });
+    saveDraft(draftKey(7, '2026-12-25'), { extraReportText: 'mine', leadChanges: [{ row: { phone: '1' } }], report_text: '[{"id":1}]', unsure: { text: 't' } });
+    purgeDrafts('2026-12-25');
+    expect(readDraft(draftKey(7, '2026-12-24'))).toBeNull();
+    forgetDraftLeads();
+    expect(readDraft(draftKey(7, '2026-12-25'))).toEqual({ extraReportText: 'mine' });
   });
 });

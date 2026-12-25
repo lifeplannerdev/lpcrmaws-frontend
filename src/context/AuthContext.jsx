@@ -1,4 +1,5 @@
 // src/context/AuthContext.jsx
+import { forgetDraftLeads } from '../utils/reportRules';
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
 
 const AuthContext = createContext(null);
@@ -85,6 +86,7 @@ export const AuthProvider = ({ children }) => {
       setUser(null);
       localStorage.removeItem('user');
       localStorage.removeItem('refreshToken');
+      forgetDraftLeads();
       sessionStorage.removeItem('login_session_id');
       sessionStorage.removeItem('dismissed_doc_expiry_session');
       sessionStorage.removeItem('dismissed_doc_expiry_modal');

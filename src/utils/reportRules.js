@@ -46,3 +46,42 @@ export function sameAsSent(reports, date, { text, agenda }) {
   return reports.find((r) => r.report_date === date && tidy(r.report_text) === tidy(text)
     && (!agenda || tidy(r.next_day_agenda) === tidy(agenda)))?.id;
 }
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/** What was changed or added here, so that reopening never puts old CRM values over newer ones. */
+export function leadChanges(fresh, rows) {
+  const known = new Map(fresh.map((l) => [l.id, l]));
+  return rows.flatMap((row) => {
+    const from = known.get(row.id);
+    if (!from) return [{ row, keys: null }];
+    const keys = Object.keys(row).filter((k) => !same(row[k], from[k]));
+    return keys.length ? [{ row, keys }] : [];
+  });
+}
+
+export function applyLeadChanges(fresh, changes = []) {
+  const mine = new Map(changes.map((c) => [c.row.id, c]));
+  const merged = fresh.map((lead) => {
+    const change = mine.get(lead.id);
+    if (!change) return lead;
+    mine.delete(lead.id);
+    return { ...lead, ...(change.keys ? Object.fromEntries(change.keys.map((k) => [k, change.row[k]])) : change.row) };
+  });
+  return [...merged, ...[...mine.values()].map((c) => c.row)];
+}
+
+const draftKeys = () => Object.keys(localStorage).filter((k) => k.startsWith('report-draft:'));
+
+/** A new report's draft is no use after its day. */
+export const purgeDrafts = (today) => draftKeys()
+  .filter((k) => /:\d{4}-\d{2}-\d{2}$/.test(k) && !k.endsWith(`:${today}`))
+  .forEach(dropDraft);
+
+/** At logout: a shared computer must not keep customer details, but the written text is the user's. */
+export function forgetDraftLeads() {
+  draftKeys().forEach((key) => {
+    const { leadChanges: _changes, unsure: _unsure, report_text: text, ...rest } = readDraft(key) ?? {};
+    saveDraft(key, text?.trim().startsWith('[') || text == null ? rest : { ...rest, report_text: text });
+  });
+}
