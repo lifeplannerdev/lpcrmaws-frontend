@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Navbar from '../../Components/layouts/Navbar';
 import { useAuth } from '../../context/AuthContext';
 import { usePermissions } from '../../context/PermissionsContext';
@@ -26,6 +26,9 @@ export default function AttendancePage() {
   const [attendanceData, setAttendanceData] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  // Which batch and date are on screen, so late answers for another one are dropped.
+  const shown = useRef('');
+  shown.current = `${selectedGradeBatch}|${date}`;
 
   useEffect(() => {
     fetchAcademicBatches();
@@ -77,6 +80,7 @@ export default function AttendancePage() {
   };
 
   const loadStudentsAndAttendance = async () => {
+    const asked = shown.current;
     try {
       setLoading(true);
       setAttendanceData({});
@@ -86,6 +90,7 @@ export default function AttendancePage() {
       const rosterRes = await fetch(`${API_BASE_URL}/students/attendance-sessions/roster/?grade_batch=${selectedGradeBatch}&date=${date}`, { headers: { Authorization: `Bearer ${token}` } });
       const roster = await rosterRes.json();
       const allStudents = Array.isArray(roster) ? roster : [];
+      if (shown.current !== asked) return;
       setStudents(allStudents);
 
       // 2. Fetch Existing Attendance for this date
@@ -109,12 +114,13 @@ export default function AttendancePage() {
       if (isSunday(date)) {
         allStudents.forEach(s => { attMap[s.id] = 'offday'; });
       }
+      if (shown.current !== asked) return;
       setAttendanceData(attMap);
 
     } catch (err) {
       console.error(err);
     } finally {
-      setLoading(false);
+      if (shown.current === asked) setLoading(false);
     }
   };
 
@@ -135,6 +141,7 @@ export default function AttendancePage() {
   };
 
   const handleSave = async (autoAdvance = false) => {
+    const asked = shown.current;
     try {
       setSaving(true);
       const token = accessToken || await refreshAccessToken();
@@ -155,6 +162,7 @@ export default function AttendancePage() {
       
       if (res.ok) {
         const result = await res.json();
+        if (shown.current !== asked) return;
         setSkipped(result.skipped || []);
         // Stay on the day when someone was not saved, so it can be seen.
         if (autoAdvance && !result.skipped?.length) {

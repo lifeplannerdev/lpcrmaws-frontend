@@ -860,7 +860,7 @@ export default function StudentProfilePage() {
                 <AttendanceCalendar
                   records={attendance}
                   joinedDate={student.joined_date}
-                  endDate={student.end_date}
+                  endDate={student.end_date || student.batch_end_date}
                   fallbackBatch={student.batch_name}
                 />
               </div>

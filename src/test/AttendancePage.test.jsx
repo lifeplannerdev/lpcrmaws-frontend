@@ -113,6 +113,24 @@ describe('AttendancePage', () => {
     expect(saves[0].records.map(r => r.status)).toEqual(['offday', 'offday']);
   });
 
+  it('ignores a slow load of a date that is no longer chosen', async () => {
+    await open();
+    const answer = globalThis.fetch;
+    let release;
+    globalThis.fetch = vi.fn((url, options) => (url.includes('/roster/') && url.includes('2026-12-13')
+      ? new Promise((resolve) => { release = () => resolve(answer(url, options)); })
+      : answer(url, options)));
+
+    fireEvent.change(dateInput(), { target: { value: '2026-12-13' } });
+    await waitFor(() => expect(release).toBeTruthy());
+    fireEvent.change(dateInput(), { target: { value: '2026-12-14' } });
+    await screen.findByText('First Student');
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(screen.getByText(/2 not marked/i)).toBeTruthy();
+  });
+
   it('does not carry marks over to a date that failed to load', async () => {
     await open();
     fireEvent.click(screen.getByRole('button', { name: /mark all present/i }));
