@@ -110,7 +110,8 @@ export default function StudentWiseAttendanceReport() {
     return true;
   }).sort((a, b) => new Date(b.session_date) - new Date(a.session_date));
 
-  const totalClasses = filteredRecords.length;
+  // Off days are not classes, so they stay out of the total and the percentage.
+  const totalClasses = filteredRecords.filter(r => r.status !== 'offday').length;
   const presentClasses = filteredRecords.filter(r => r.status === 'present').length;
   const percentage = totalClasses > 0 ? Math.round((presentClasses / totalClasses) * 100) : 0;
 
@@ -244,6 +245,10 @@ export default function StudentWiseAttendanceReport() {
                               ) : rec.status === 'absent' ? (
                                 <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-rose-100 text-rose-800 rounded-lg font-bold text-xs border border-rose-200">
                                   <XCircle size={14} /> Absent
+                                </span>
+                              ) : rec.status === 'offday' ? (
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-100 text-slate-700 rounded-lg font-bold text-xs border border-slate-200">
+                                  Off day
                                 </span>
                               ) : rec.status === 'late' ? (
                                 <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-100 text-amber-800 rounded-lg font-bold text-xs border border-amber-200">

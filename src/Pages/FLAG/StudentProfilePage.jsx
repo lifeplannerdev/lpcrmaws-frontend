@@ -5,6 +5,7 @@ import { usePermissions } from '../../context/PermissionsContext';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { User, Phone, MapPin, Calendar, Award, CheckCircle, XCircle, AlertTriangle, BookOpen, Clock, Loader2, RefreshCw, Edit, UserCheck, ArrowUpCircle, ArrowDownCircle, Trash2, FileCheck2, Download, Eye } from 'lucide-react';
 import EditStudentModal from './EditStudentModal';
+import AttendanceCalendar from '../../Components/students/AttendanceCalendar';
 import ReceiptStudioModal from '../../Components/fees/ReceiptStudioModal';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
@@ -843,72 +844,25 @@ export default function StudentProfilePage() {
                       <span className="px-2.5 py-1 bg-red-50 text-red-700 border border-red-200 rounded-lg">
                         Absent: {attendance.filter(r => (r.status === 'absent' || (!r.status && !r.is_present))).length}
                       </span>
+                      <span className="px-2.5 py-1 bg-amber-50 text-amber-700 border border-amber-200 rounded-lg">
+                        Late: {attendance.filter(r => r.status === 'late').length}
+                      </span>
+                      <span className="px-2.5 py-1 bg-purple-50 text-purple-700 border border-purple-200 rounded-lg">
+                        Leave: {attendance.filter(r => r.status === 'leave').length}
+                      </span>
+                      <span className="px-2.5 py-1 bg-slate-100 text-slate-700 border border-slate-200 rounded-lg">
+                        Off days: {attendance.filter(r => r.status === 'offday').length}
+                      </span>
                     </div>
                   )}
                 </div>
 
-                {attendance.length === 0 ? (
-                  <p className="text-gray-500 text-sm">No attendance records found.</p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm text-left">
-                      <thead className="bg-gray-50 text-gray-500 font-semibold border-b border-gray-100">
-                        <tr>
-                          <th className="px-6 py-4">Date</th>
-                          <th className="px-6 py-4">Batch</th>
-                          <th className="px-6 py-4">Level / Topic</th>
-                          <th className="px-6 py-4 text-center">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-gray-100">
-                        {attendance.map((rec) => {
-                          const status = (rec.status || (rec.is_present ? 'present' : 'absent')).toLowerCase();
-                          const isPresent = status === 'present';
-                          const isLate = status === 'late';
-                          const isLeave = status === 'leave';
-
-                          return (
-                            <tr key={rec.id} className="hover:bg-slate-50">
-                              <td className="px-6 py-4 font-semibold text-gray-900">
-                                {rec.session_date ? new Date(rec.session_date).toLocaleDateString() : 'N/A'}
-                              </td>
-                              <td className="px-6 py-4 font-medium text-gray-700">
-                                {rec.batch_name || rec.grade_batch_name || student.batch_name || 'N/A'}
-                              </td>
-                              <td className="px-6 py-4 text-gray-600">
-                                {rec.grade_code && (
-                                  <span className="px-2 py-0.5 bg-gray-100 border border-gray-200 rounded text-xs font-bold text-gray-700 mr-2">
-                                    Grade {rec.grade_code}
-                                  </span>
-                                )}
-                                <span className="text-xs text-gray-500">{rec.topic || rec.session_type || 'Regular Session'}</span>
-                              </td>
-                              <td className="px-6 py-4 text-center">
-                                {isPresent ? (
-                                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-green-100 text-green-700 rounded-lg font-bold text-xs border border-green-200">
-                                    <CheckCircle size={14} /> Present
-                                  </span>
-                                ) : isLate ? (
-                                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-100 text-amber-700 rounded-lg font-bold text-xs border border-amber-200">
-                                    <Clock size={14} /> Late
-                                  </span>
-                                ) : isLeave ? (
-                                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-purple-100 text-purple-700 rounded-lg font-bold text-xs border border-purple-200">
-                                    <UserCheck size={14} /> Leave
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-red-100 text-red-700 rounded-lg font-bold text-xs border border-red-200">
-                                    <XCircle size={14} /> Absent
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                <AttendanceCalendar
+                  records={attendance}
+                  joinedDate={student.joined_date}
+                  endDate={student.end_date || student.batch_end_date}
+                  fallbackBatch={student.batch_name}
+                />
               </div>
             )}
 
