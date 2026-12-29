@@ -6,6 +6,11 @@ import { CheckCircle, XCircle, Clock, Calendar, Search, Loader2, Save, ChevronLe
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
+// Dates are handled as local calendar days; toISOString would shift them to UTC.
+const toIsoDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const fromIsoDate = (iso) => new Date(`${iso}T00:00:00`);
+const isSunday = (iso) => fromIsoDate(iso).getDay() === 0;
+
 export default function AttendancePage() {
   const { accessToken, refreshAccessToken } = useAuth();
   
@@ -14,7 +19,8 @@ export default function AttendancePage() {
   
   const [selectedAcademicBatch, setSelectedAcademicBatch] = useState('');
   const [selectedGradeBatch, setSelectedGradeBatch] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => toIsoDate(new Date()));
+  const [skipped, setSkipped] = useState([]);
   
   const [students, setStudents] = useState([]);
   const [attendanceData, setAttendanceData] = useState({});
@@ -35,6 +41,7 @@ export default function AttendancePage() {
   }, [selectedAcademicBatch]);
 
   useEffect(() => {
+    setSkipped([]);
     if (selectedGradeBatch && date) {
       loadStudentsAndAttendance();
     } else {
@@ -72,22 +79,13 @@ export default function AttendancePage() {
   const loadStudentsAndAttendance = async () => {
     try {
       setLoading(true);
+      setAttendanceData({});
       const token = accessToken || await refreshAccessToken();
       
-      // 1. Fetch Students in Grade Batch
-      let allStudents = [];
-      let studentUrl = `${API_BASE_URL}/students/students/?grade_batch=${selectedGradeBatch}&status=active`;
-      while (studentUrl) {
-        const res = await fetch(studentUrl, { headers: { Authorization: `Bearer ${token}` } });
-        const data = await res.json();
-        if (data.results !== undefined) {
-          allStudents = [...allStudents, ...data.results];
-          studentUrl = data.next;
-        } else {
-          allStudents = Array.isArray(data) ? data : [];
-          studentUrl = null;
-        }
-      }
+      // 1. Students who held this level on this date
+      const rosterRes = await fetch(`${API_BASE_URL}/students/attendance-sessions/roster/?grade_batch=${selectedGradeBatch}&date=${date}`, { headers: { Authorization: `Bearer ${token}` } });
+      const roster = await rosterRes.json();
+      const allStudents = Array.isArray(roster) ? roster : [];
       setStudents(allStudents);
 
       // 2. Fetch Existing Attendance for this date
@@ -107,12 +105,10 @@ export default function AttendancePage() {
         });
       }
 
-      // 3. Fill defaults for missing students
-      allStudents.forEach(s => {
-        if (!attMap[s.id]) {
-          attMap[s.id] = 'present'; // Default backfill assumption
-        }
-      });
+      // Sundays are off days, whatever was saved before.
+      if (isSunday(date)) {
+        allStudents.forEach(s => { attMap[s.id] = 'offday'; });
+      }
       setAttendanceData(attMap);
 
     } catch (err) {
@@ -133,9 +129,9 @@ export default function AttendancePage() {
   };
 
   const changeDate = (days) => {
-    const d = new Date(date);
+    const d = fromIsoDate(date);
     d.setDate(d.getDate() + days);
-    setDate(d.toISOString().slice(0, 10));
+    setDate(toIsoDate(d));
   };
 
   const handleSave = async (autoAdvance = false) => {
@@ -143,10 +139,9 @@ export default function AttendancePage() {
       setSaving(true);
       const token = accessToken || await refreshAccessToken();
       
-      const records = Object.keys(attendanceData).map(studentId => ({
-        student: studentId,
-        status: attendanceData[studentId]
-      }));
+      const records = students
+        .filter(s => attendanceData[s.id])
+        .map(s => ({ student: String(s.id), status: attendanceData[s.id] }));
 
       const res = await fetch(`${API_BASE_URL}/students/attendance-sessions/bulk_entry/`, {
         method: 'POST',
@@ -159,8 +154,10 @@ export default function AttendancePage() {
       });
       
       if (res.ok) {
-        // alert('Attendance saved successfully!');
-        if (autoAdvance) {
+        const result = await res.json();
+        setSkipped(result.skipped || []);
+        // Stay on the day when someone was not saved, so it can be seen.
+        if (autoAdvance && !result.skipped?.length) {
           changeDate(1);
         }
       } else {
@@ -174,6 +171,10 @@ export default function AttendancePage() {
       setSaving(false);
     }
   };
+
+  const marked = students.filter(s => attendanceData[s.id]).length;
+  const unmarked = students.length - marked;
+  const sunday = isSunday(date);
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
@@ -233,27 +234,49 @@ export default function AttendancePage() {
           </div>
         </div>
 
+        {sunday && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl p-6 mb-8 text-sm font-semibold">
+            Sunday is an off day. Save to record it.
+          </div>
+        )}
+
+        {skipped.length > 0 && (
+          <div role="alert" className="bg-red-50 border border-red-200 text-red-800 rounded-2xl p-6 mb-8 text-sm">
+            <p className="font-bold mb-2">Not saved:</p>
+            <ul className="space-y-1">
+              {skipped.map(s => <li key={s.student}>{s.name}: {s.reason}</li>)}
+            </ul>
+          </div>
+        )}
+
         {selectedGradeBatch && (
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
             <div className="p-6 border-b border-gray-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
               <div>
                 <h2 className="text-lg font-bold text-gray-900">Students in Batch</h2>
-                <p className="text-sm text-gray-500">Select attendance status for {date}</p>
+                <p className="text-sm text-gray-500">Select attendance status for {date}{unmarked > 0 && ` · ${unmarked} not marked`}</p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                {!sunday && (
+                <>
                 <button onClick={() => markAll('present')} className="flex items-center gap-1.5 px-3 py-1.5 bg-green-50 text-green-700 hover:bg-green-100 rounded-lg text-sm font-semibold transition-colors">
                   <CheckSquare size={16} /> Mark All Present
                 </button>
                 <button onClick={() => markAll('absent')} className="flex items-center gap-1.5 px-3 py-1.5 bg-red-50 text-red-700 hover:bg-red-100 rounded-lg text-sm font-semibold transition-colors">
                   <XCircle size={16} /> Mark All Absent
                 </button>
+                <button onClick={() => markAll('offday')} className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-lg text-sm font-semibold transition-colors">
+                  <Calendar size={16} /> Mark All Off Day
+                </button>
+                </>
+                )}
               </div>
             </div>
 
             {loading ? (
               <div className="p-12 flex justify-center"><Loader2 className="w-8 h-8 text-indigo-500 animate-spin" /></div>
             ) : students.length === 0 ? (
-              <div className="p-12 text-center text-gray-500">No active students found in this grade batch.</div>
+              <div className="p-12 text-center text-gray-500">No students were in this grade batch on this date.</div>
             ) : (
               <div>
                 <div className="divide-y divide-gray-100">
@@ -264,7 +287,7 @@ export default function AttendancePage() {
                         <div className="text-xs text-gray-500">Joined: {student.joined_date}</div>
                       </div>
                       <div className="flex bg-gray-100 p-1 rounded-xl w-full md:w-auto">
-                        {['present', 'absent', 'late', 'leave'].map(status => (
+                        {(sunday ? ['offday'] : ['present', 'absent', 'late', 'leave', 'offday']).map(status => (
                           <button
                             key={status}
                             onClick={() => toggleStudent(student.id, status)}
@@ -273,11 +296,12 @@ export default function AttendancePage() {
                                 ? status === 'present' ? 'bg-green-500 text-white shadow-sm'
                                 : status === 'absent' ? 'bg-red-500 text-white shadow-sm'
                                 : status === 'late' ? 'bg-yellow-500 text-white shadow-sm'
+                                : status === 'offday' ? 'bg-slate-600 text-white shadow-sm'
                                 : 'bg-blue-500 text-white shadow-sm'
                                 : 'text-gray-500 hover:bg-white/50'
                             }`}
                           >
-                            {status}
+                            {status === 'offday' ? 'Off day' : status}
                           </button>
                         ))}
                       </div>
@@ -287,16 +311,16 @@ export default function AttendancePage() {
                 <div className="p-6 bg-gray-50 border-t border-gray-100 flex flex-col md:flex-row justify-end gap-3">
                   <button
                     onClick={() => handleSave(false)}
-                    disabled={saving}
-                    className="flex items-center justify-center gap-2 px-6 py-2.5 bg-white border border-gray-300 text-gray-700 font-bold rounded-xl hover:bg-gray-50 transition-colors"
+                    disabled={saving || loading || marked === 0}
+                    className="flex items-center justify-center gap-2 px-6 py-2.5 bg-white border border-gray-300 text-gray-700 font-bold rounded-xl hover:bg-gray-50 transition-colors disabled:opacity-50"
                   >
                     {saving ? <Loader2 size={18} className="animate-spin" /> : <Save size={18} />}
                     Save Attendance
                   </button>
                   <button
                     onClick={() => handleSave(true)}
-                    disabled={saving}
-                    className="flex items-center justify-center gap-2 px-6 py-2.5 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-colors shadow-sm hover:shadow"
+                    disabled={saving || loading || marked === 0}
+                    className="flex items-center justify-center gap-2 px-6 py-2.5 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-colors shadow-sm hover:shadow disabled:opacity-50"
                   >
                     {saving ? <Loader2 size={18} className="animate-spin" /> : <ChevronRight size={18} />}
                     Save & Next Day
