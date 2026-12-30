@@ -8,13 +8,14 @@ import { stageOf } from './stages';
 export const panelClass = 'bg-white rounded-xl border border-gray-100 shadow-sm';
 export const focusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500';
 
-export function Page({ title, subtitle, icon, back, actions, children }) {
+// `onBack` may return false to stay on the page.
+export function Page({ title, subtitle, icon, back, onBack, actions, children }) {
   return (
     <div className="min-h-screen bg-gray-50 pb-12">
       <Navbar />
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         {back && (
-          <Link to={back} className={`inline-flex items-center gap-2 min-h-[44px] mb-2 text-sm font-medium text-gray-600 hover:text-indigo-700 rounded-lg ${focusRing}`}>
+          <Link to={back} onClick={(e) => { if (onBack && !onBack()) e.preventDefault(); }} className={`inline-flex items-center gap-2 min-h-[44px] mb-2 text-sm font-medium text-gray-600 hover:text-indigo-700 rounded-lg ${focusRing}`}>
             <ArrowLeft size={16} aria-hidden="true" /> Candidates
           </Link>
         )}
@@ -109,8 +110,16 @@ export function FormMessage({ children }) {
   return <p role="alert" className="text-sm text-red-800 bg-red-50 border border-red-200 rounded-xl px-3 py-2">{children}</p>;
 }
 
-export function DialogButtons({ saving, label, savingLabel, onCancel, danger = false }) {
+export function DialogButtons({ saving, label, savingLabel, onCancel, danger = false, blocked = false }) {
   const danger600 = primaryButtonClass.replace('bg-indigo-600 hover:bg-indigo-700', 'bg-red-600 hover:bg-red-700');
+  // The answer to adding something was lost: it cannot be sent again from here.
+  if (blocked) {
+    return (
+      <div className="flex justify-end pt-2">
+        <button type="button" onClick={onCancel} className={primaryButtonClass}>Close and check</button>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
       <button type="button" onClick={onCancel} disabled={saving} className={secondaryButtonClass}>Cancel</button>

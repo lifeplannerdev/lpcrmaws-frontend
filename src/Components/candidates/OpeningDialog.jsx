@@ -9,6 +9,7 @@ import StaffPicker from './StaffPicker';
 import { seesAllCompanies } from './access';
 import { DialogButtons, FormMessage } from './parts';
 import { COMPANIES } from './stages';
+import { isChanged, okToDiscard } from './discard';
 
 const valuesOf = (form) => ({
   company: form.company,
@@ -29,7 +30,8 @@ export default function OpeningDialog({ opening, onSubmit, onClose }) {
     owner: opening?.owner ? [{ id: opening.owner, name: opening.owner_name }] : [],
   }));
   const [form, setForm] = useState(start);
-  const { saving, message, run, refuse, errorFor } = useSubmit(Object.keys(start));
+  const { saving, message, blocked, run, refuse, errorFor } = useSubmit(Object.keys(start), { once: !opening });
+  const close = () => { if (okToDiscard(!blocked && isChanged(form, start))) onClose(); };
   const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
 
   const submit = (e) => {
@@ -64,7 +66,7 @@ export default function OpeningDialog({ opening, onSubmit, onClose }) {
   );
 
   return (
-    <ModalShell titleId="opening-dialog-title" title={opening ? 'Edit opening' : 'Add opening'} onClose={onClose} busy={saving}>
+    <ModalShell titleId="opening-dialog-title" title={opening ? 'Edit opening' : 'Add opening'} onClose={close} busy={saving}>
       <form onSubmit={submit} noValidate className="p-5 space-y-4">
         <FormMessage>{message}</FormMessage>
         {input('title', 'Title', { required: true })}
@@ -83,7 +85,7 @@ export default function OpeningDialog({ opening, onSubmit, onClose }) {
           </FormField>
         )}
         <StaffPicker id="opening-owner" label="Owner" company={form.company} selected={form.owner} onChange={(owner) => setForm((f) => ({ ...f, owner }))} error={errorFor('owner')} />
-        <DialogButtons saving={saving} label={opening ? 'Save' : 'Add'} savingLabel="Saving..." onCancel={onClose} />
+        <DialogButtons saving={saving} label={opening ? 'Save' : 'Add'} savingLabel="Saving..." blocked={blocked} onCancel={close} />
       </form>
     </ModalShell>
   );

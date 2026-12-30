@@ -193,7 +193,7 @@ export default function App() {
         <Route path="/candidates/edit/:id" element={<PermissionRoute resources={['candidates']}><CandidatesRoute><CandidateFormPage /></CandidatesRoute></PermissionRoute>} />
         <Route path="/candidates/:id" element={<PermissionRoute resources={['candidates']}><CandidatesRoute><CandidateDetailPage /></CandidatesRoute></PermissionRoute>} />
         <Route path="/candidates/openings" element={<PermissionRoute resources={['candidates']}><CandidateOpeningsPage /></PermissionRoute>} />
-        {/* The server lists only interviews assigned to the person, whatever permissions they hold. */}
+        {/* Any signed-in person may open this; the server answers 403 to those without a right to interview, read or edit candidates. */}
         <Route path="/candidates/my-interviews" element={<ProtectedRoute><MyInterviewsPage /></ProtectedRoute>} />
         <Route path="/chat" element={<ProtectedRoute><ChatPage /></ProtectedRoute>} />
         

@@ -1,6 +1,6 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { createServer, candidate, detail, interview, reply, lostAnswer } from './candidatesTestServer';
 
@@ -26,6 +26,8 @@ beforeEach(() => {
     { id: 12, name: 'Flag Person', role: 'Trainer', company: 'FLAG' },
   ] };
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 function Where() {
   const { pathname, state } = useLocation();
@@ -62,6 +64,30 @@ describe('candidate page', () => {
     await waitFor(() => expect(server.sent('POST', 'candidates/1/stage/')[0]?.body).toEqual({ stage: 'screening' }));
   });
 
+  it('shows the new history line after a move and after hiring', async () => {
+    const line = (id, text) => ({ id, kind: 'stage', text, author_name: 'Hari HR', created_at: '2026-12-30T05:00:00Z' });
+    const can = { edit: true, delete: false, hire: true };
+    server.routes[GET] = detail({ can });
+    server.routes['POST candidates/1/stage/'] = () => {
+      server.routes[GET] = detail({ can, stage: 'offer', events: [line(1, 'Applied to Offer')] });
+      return candidate({ can, stage: 'offer' });
+    };
+    server.routes['POST candidates/1/hire/'] = () => {
+      server.routes[GET] = detail({ stage: 'hired', events: [line(2, 'Hired as Ivy')] });
+      return candidate({ stage: 'hired' });
+    };
+    await open();
+    await ready();
+    fireEvent.click(button(/^offer$/i));
+    expect(await screen.findByText('Applied to Offer')).toBeInTheDocument();
+    fireEvent.click(button(/^hire$/i));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.focus(within(dialog).getByLabelText(/staff record/i));
+    fireEvent.click(await within(dialog).findByRole('button', { name: /ivy interviewer/i }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /mark as hired/i }));
+    expect(await screen.findByText('Hired as Ivy')).toBeInTheDocument();
+  });
+
   it('asks a reason before rejecting and shows it afterwards', async () => {
     server.routes['POST candidates/1/stage/'] = () => {
       server.routes[GET] = detail({ stage: 'rejected', rejection_reason: 'Joined elsewhere' });
@@ -85,7 +111,9 @@ describe('candidate page', () => {
     fireEvent.change(within(dialog).getByLabelText(/^how/i), { target: { value: 'phone' } });
     fireEvent.focus(within(dialog).getByLabelText(/interviewers/i));
     fireEvent.click(await within(dialog).findByRole('button', { name: /ivy interviewer/i }));
-    expect(within(dialog).queryByRole('button', { name: /flag person/i })).toBeNull(); // the server refuses other companies
+    // The server decides who fits: staff who may work for every company come from another one.
+    expect(within(dialog).getByRole('button', { name: /flag person/i })).toBeInTheDocument();
+    expect(server.sent('GET', 'candidate-staff/')[0].query).toEqual({ company: 'LP', for: 'interviewer' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Schedule' }));
     await waitFor(() => expect(server.sent('POST', 'candidates/1/interviews/')).toHaveLength(1));
     expect(server.sent('POST', 'candidates/1/interviews/')[0].body).toEqual({
@@ -120,6 +148,95 @@ describe('candidate page', () => {
     expect(screen.getByLabelText(/note/i)).toHaveValue('');
   });
 
+  it('locks the note while it is being saved', async () => {
+    let finish;
+    server.routes['POST candidates/1/notes/'] = () => new Promise((done) => { finish = () => done(reply({ id: 4 }, 201)); });
+    await open();
+    await ready();
+    const box = screen.getByLabelText(/note/i);
+    fireEvent.change(box, { target: { value: 'Speaks B1' } });
+    fireEvent.click(button(/add note/i));
+    expect(box).toHaveAttribute('readonly');
+    await waitFor(() => expect(finish).toBeDefined());
+    await act(async () => finish());
+    expect(box).toHaveValue('');
+    expect(box).not.toHaveAttribute('readonly');
+  });
+
+  it('does not send a note again after a lost answer until the history was checked', async () => {
+    server.routes['POST candidates/1/notes/'] = lostAnswer;
+    await open();
+    await ready();
+    const box = screen.getByLabelText(/note/i);
+    fireEvent.change(box, { target: { value: 'Speaks B1' } });
+    fireEvent.click(button(/add note/i));
+    expect(await screen.findByText(/may have been saved/i, { selector: '[role=alert]' })).toBeInTheDocument();
+    expect(button(/add note/i)).toBeNull();
+    expect(box).toHaveAttribute('readonly');
+    fireEvent.submit(box.closest('form'));
+    expect(server.sent('POST', 'candidates/1/notes/')).toHaveLength(1);
+    await waitFor(() => expect(button(/not there/i)).toBeEnabled());
+    fireEvent.click(button(/not there/i));
+    expect(box).toHaveValue('Speaks B1');
+    expect(button(/add note/i)).toBeEnabled();
+  });
+
+  it('keeps the note blocked while the history could not be read again', async () => {
+    server.routes['POST candidates/1/notes/'] = () => { server.routes[GET] = () => reply({ detail: 'Down' }, 500); return lostAnswer(); };
+    await open();
+    await ready();
+    fireEvent.change(screen.getByLabelText(/note/i), { target: { value: 'Speaks B1' } });
+    fireEvent.click(button(/add note/i));
+    expect(await screen.findByText(/may be out of date/i)).toBeInTheDocument();
+    expect(button(/not there/i)).toBeDisabled();
+  });
+
+  it('does not schedule an interview again after a lost answer', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    server.routes['POST candidates/1/interviews/'] = () => {
+      server.routes[GET] = detail({ interviews: [interview({ place: 'Room 7' })] });
+      return lostAnswer();
+    };
+    await open();
+    await ready();
+    fireEvent.click(button(/schedule interview/i));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(/date and time/i), { target: { value: '2026-12-31T00:15' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Schedule' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/check/i);
+    expect(within(dialog).queryByRole('button', { name: 'Schedule' })).toBeNull();
+    fireEvent.submit(dialog.querySelector('form'));
+    expect(server.sent('POST', 'candidates/1/interviews/')).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: /close and check/i }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(await screen.findByText(/room 7/i)).toBeInTheDocument();
+  });
+
+  it('asks before dropping a typed reason or interview, and not when nothing was typed', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await open();
+    await ready();
+    fireEvent.click(button(/^rejected$/i));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(confirm).not.toHaveBeenCalled();
+    fireEvent.click(button(/^rejected$/i));
+    fireEvent.change(await screen.findByLabelText(/reason/i), { target: { value: 'No visa' } });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText(/reason/i)).toHaveValue('No visa');
+    confirm.mockReturnValue(true);
+    fireEvent.click(button('Cancel'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    confirm.mockReturnValue(false);
+    fireEvent.click(button(/schedule interview/i));
+    fireEvent.change(await screen.findByLabelText(/place or link/i), { target: { value: 'Room 7' } });
+    fireEvent.click(button('Close'));
+    expect(confirm).toHaveBeenCalledTimes(3);
+    expect(screen.getByLabelText(/place or link/i)).toHaveValue('Room 7');
+  });
+
   it('refuses a wrong file before sending and uploads a good one with its kind', async () => {
     server.routes['POST candidates/1/files/'] = () => reply({ id: 3 }, 201);
     await open();
@@ -151,7 +268,8 @@ describe('candidate page', () => {
     const dialog = await screen.findByRole('dialog');
     fireEvent.focus(within(dialog).getByLabelText(/staff record/i));
     const person = await within(dialog).findByRole('button', { name: /ivy interviewer/i });
-    expect(within(dialog).queryByRole('button', { name: /flag person/i })).toBeNull();
+    expect(within(dialog).getByRole('button', { name: /flag person/i })).toBeInTheDocument();
+    expect(server.sent('GET', 'candidate-staff/')[0].query).toEqual({ company: 'LP' });
     expect(within(dialog).queryByRole('link', { name: /add staff/i })).toBeNull();
     fireEvent.click(person);
     fireEvent.click(within(dialog).getByRole('button', { name: /mark as hired/i }));

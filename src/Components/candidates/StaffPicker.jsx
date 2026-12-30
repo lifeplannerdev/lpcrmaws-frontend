@@ -9,16 +9,17 @@ import { focusRing } from './parts';
 
 const NOTHING = Promise.resolve({ results: [] });
 
-// Search and choose staff. `selected` is a list of {id, name}; `company` keeps only that company's staff.
-export default function StaffPicker({ id, label, selected, onChange, multiple = false, company, hint, error, required, floating = false }) {
+// Search and choose staff. `selected` is a list of {id, name}; The server narrows them to people who fit
+// `company` and, with `forInterview`, who may open an interview. Nothing is filtered here: some staff work for every company.
+export default function StaffPicker({ id, label, selected, onChange, multiple = false, company, forInterview = false, hint, error, required, floating = false }) {
   const api = useCandidatesApi();
   const [text, setText] = useState('');
   const [open, setOpen] = useState(false);
   const search = useDebounced(text.trim());
-  const load = useCallback(() => (open ? api.staff(search) : NOTHING), [api, open, search]);
+  const load = useCallback(() => (open ? api.staff({ search, company, for: forInterview ? 'interviewer' : '' }) : NOTHING), [api, open, search, company, forInterview]);
   const { data, error: failed, loading, reload } = useLoad(load);
 
-  const options = (data?.results || []).filter((p) => (!company || p.company === company) && !selected.some((s) => s.id === p.id));
+  const options = (data?.results || []).filter((p) => !selected.some((s) => s.id === p.id));
   const choose = (person) => {
     onChange(multiple ? [...selected, person] : [person]);
     setText('');

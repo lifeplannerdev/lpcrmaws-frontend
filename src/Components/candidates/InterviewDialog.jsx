@@ -6,6 +6,7 @@ import { useSubmit } from '../../hooks/useSubmit';
 import StaffPicker from './StaffPicker';
 import { DialogButtons, FormMessage } from './parts';
 import { INTERVIEW_MODES } from './stages';
+import { isChanged, okToDiscard } from './discard';
 import { indiaInputToIso, isoToIndiaInput } from './format';
 
 const FIELDS = ['at', 'mode', 'place', 'interviewers'];
@@ -19,7 +20,8 @@ export default function InterviewDialog({ candidate, interview, onSubmit, onClos
     interviewers: interview?.interviewers || [],
   }));
   const [form, setForm] = useState(start);
-  const { saving, message, run, refuse, errorFor } = useSubmit(FIELDS);
+  const { saving, message, blocked, run, refuse, errorFor } = useSubmit(FIELDS, { once: !interview });
+  const close = () => { if (okToDiscard(!blocked && isChanged(form, start))) onClose(); };
   const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
 
   const submit = (e) => {
@@ -38,7 +40,7 @@ export default function InterviewDialog({ candidate, interview, onSubmit, onClos
   };
 
   return (
-    <ModalShell titleId="interview-title" title={interview ? 'Change interview' : 'Schedule interview'} subtitle={candidate.name} onClose={onClose} busy={saving}>
+    <ModalShell titleId="interview-title" title={interview ? 'Change interview' : 'Schedule interview'} subtitle={candidate.name} onClose={close} busy={saving}>
       <form onSubmit={submit} noValidate className="p-5 space-y-4">
         <FormMessage>{message}</FormMessage>
         <div className="grid sm:grid-cols-2 gap-4">
@@ -60,13 +62,14 @@ export default function InterviewDialog({ candidate, interview, onSubmit, onClos
           id="interview-people"
           label="Interviewers"
           multiple
+          forInterview
           company={candidate.company}
           selected={form.interviewers}
           onChange={(interviewers) => setForm((f) => ({ ...f, interviewers }))}
           error={errorFor('interviewers')}
           hint="They get a notification."
         />
-        <DialogButtons saving={saving} label={interview ? 'Save' : 'Schedule'} savingLabel="Saving..." onCancel={onClose} />
+        <DialogButtons saving={saving} label={interview ? 'Save' : 'Schedule'} savingLabel="Saving..." blocked={blocked} onCancel={close} />
       </form>
     </ModalShell>
   );

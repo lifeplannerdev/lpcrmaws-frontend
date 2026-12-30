@@ -83,7 +83,7 @@ function Candidate({ id }) {
   const navigate = useNavigate();
   const { state } = useLocation();
   const { initiateCall, callingNumber } = useVoxbayCall();
-  const { data: c, error, reload, setData } = useLoad(useCallback(() => api.detail(id), [api, id]));
+  const { data: c, error, loading, reload, setData, hold } = useLoad(useCallback(() => api.detail(id), [api, id]));
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const back = `/candidates${state?.from || ''}`;
@@ -92,6 +92,8 @@ function Candidate({ id }) {
     // Stage answers carry no interviews, files or history, so those stay until the reload.
     show: useCallback((next) => { setData((d) => ({ ...d, ...next })); }, [setData]),
     reload,
+    hold,
+    reloadAfter: true, // for the new line in the history
   });
 
   const write = async (request, message) => {
@@ -127,7 +129,7 @@ function Candidate({ id }) {
 
   const whatsapp = whatsappUrl(c.phone);
   const { can = {} } = c;
-  const panel = { candidate: c, api, write, act, busy };
+  const panel = { candidate: c, api, write, act, busy, stale: loading || Boolean(error) };
 
   return (
     <Page back={back}>

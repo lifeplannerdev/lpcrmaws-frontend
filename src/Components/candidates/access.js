@@ -12,5 +12,12 @@ export function candidatesHome(permissions = {}) {
   return '/candidates/my-interviews';
 }
 
+export const canRead = (hasPermission) =>
+  hasPermission('candidates:read_tenant') || hasPermission('candidates:read_any');
+
+// Who the server lets into My interviews and gives feedback rights when assigned.
+export const canInterview = (hasPermission) =>
+  canRead(hasPermission) || ['interview', 'edit_tenant', 'edit_any'].some((p) => hasPermission(`candidates:${p}`));
+
 export const seesAllCompanies = (hasPermission) =>
   hasPermission('candidates:read_any') || hasPermission('candidates:edit_any');

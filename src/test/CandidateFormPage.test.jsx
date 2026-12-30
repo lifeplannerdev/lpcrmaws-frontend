@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { createServer, candidate, detail, page, reply, lostAnswer } from './candidatesTestServer';
@@ -16,7 +16,7 @@ const server = createServer();
 beforeEach(() => {
   server.reset();
   ctx.api = { authFetch: server.authFetch, apiBaseUrl: '/api' };
-  ctx.perms = [];
+  ctx.perms = ['candidates:read_tenant'];
   server.routes['GET job-openings/'] = { can: { manage: true }, results: [
     { id: 5, title: 'Counsellor', company: 'LP', status: 'open' },
     { id: 6, title: 'Dance trainer', company: 'FDS', status: 'open' },
@@ -26,6 +26,8 @@ beforeEach(() => {
     { id: 7, name: 'Hari HR', role: 'HR', company: 'LP' }, { id: 12, name: 'Flag Person', role: 'HR', company: 'FLAG' },
   ] };
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 function Where() {
   const { pathname, state } = useLocation();
@@ -107,6 +109,54 @@ describe('adding a candidate', () => {
   });
 });
 
+describe('someone who may add but not read candidates', () => {
+  beforeEach(() => { ctx.perms = ['candidates:create']; });
+
+  it('goes back to the candidates page, not to a page the server refuses', async () => {
+    server.routes['POST candidates/'] = () => reply({ ...candidate({ id: 44 }), duplicates: [] }, 201);
+    open('/candidates/new');
+    await fillNew();
+    submit();
+    expect((await screen.findByTestId('where')).textContent).toMatch(/^\/candidates /);
+  });
+
+  it('cannot send the person again after a lost answer', async () => {
+    server.routes['POST candidates/'] = lostAnswer;
+    open('/candidates/new');
+    await fillNew();
+    submit();
+    expect(await screen.findByText(/ask someone who can see the candidates/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /try again|add candidate/i })).toBeNull();
+    fireEvent.submit(document.querySelector('form'));
+    expect(created()).toHaveLength(1);
+    expect(server.sent('GET', 'candidates/')).toHaveLength(0);
+  });
+});
+
+describe('leaving the form', () => {
+  it('asks before Cancel or Back drops what was typed', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    open('/candidates/new');
+    await fillNew();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Candidates' }));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(screen.getByLabelText(/^name/i)).toHaveValue('Anu Nair');
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole('link', { name: 'Candidates' }));
+    expect(await screen.findByTestId('where')).toHaveTextContent('/candidates');
+  });
+
+  it('leaves at once when nothing was typed', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    open('/candidates/edit/1');
+    await screen.findByDisplayValue('Anu Nair');
+    fireEvent.click(screen.getByRole('link', { name: 'Candidates' }));
+    expect(await screen.findByTestId('where')).toHaveTextContent('/candidates');
+    expect(confirm).not.toHaveBeenCalled();
+  });
+});
+
 describe('editing a candidate', () => {
   const saved = () => server.sent('PATCH', 'candidates/1/');
   beforeEach(() => { server.routes['PATCH candidates/1/'] = { ...candidate(), duplicates: [] }; });
@@ -129,6 +179,7 @@ describe('editing a candidate', () => {
     type(/company/i, 'FLAG');
     fireEvent.focus(screen.getByLabelText('Owner'));
     fireEvent.click(await screen.findByRole('button', { name: /flag person/i }));
+    expect(server.sent('GET', 'candidate-staff/')[0].query).toEqual({ company: 'FLAG' });
     submit();
     await waitFor(() => expect(saved()[0]?.body).toEqual({ company: 'FLAG', owner: '12' }));
   });

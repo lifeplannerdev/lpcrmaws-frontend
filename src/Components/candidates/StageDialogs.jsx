@@ -7,10 +7,12 @@ import { usePermissions } from '../../context/PermissionsContext';
 import { useSubmit } from '../../hooks/useSubmit';
 import StaffPicker from './StaffPicker';
 import { DialogButtons, FormMessage, focusRing } from './parts';
+import { okToDiscard } from './discard';
 
 export function RejectDialog({ candidate, onSubmit, onClose }) {
   const [reason, setReason] = useState('');
   const { saving, message, run, refuse, errorFor } = useSubmit(['reason']);
+  const close = () => { if (okToDiscard(Boolean(reason.trim()))) onClose(); };
 
   const submit = (e) => {
     e.preventDefault();
@@ -19,7 +21,7 @@ export function RejectDialog({ candidate, onSubmit, onClose }) {
   };
 
   return (
-    <ModalShell titleId="reject-title" title={`Reject ${candidate.name}`} onClose={onClose} busy={saving}>
+    <ModalShell titleId="reject-title" title={`Reject ${candidate.name}`} onClose={close} busy={saving}>
       <form onSubmit={submit} noValidate className="p-5 space-y-4">
         <FormMessage>{message}</FormMessage>
         <FormField id="reject-reason" label="Reason" required error={errorFor('reason')} hint="Kept in the candidate's history.">
@@ -36,7 +38,7 @@ export function RejectDialog({ candidate, onSubmit, onClose }) {
             />
           )}
         </FormField>
-        <DialogButtons danger saving={saving} label="Reject" savingLabel="Rejecting..." onCancel={onClose} />
+        <DialogButtons danger saving={saving} label="Reject" savingLabel="Rejecting..." onCancel={close} />
       </form>
     </ModalShell>
   );

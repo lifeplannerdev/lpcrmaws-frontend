@@ -208,6 +208,11 @@ const Navbar = () => {
       time: new Date().toISOString(),
       is_read: false,
     }),
+    // Lead alerts arrive on the same event; the bell has never shown those live.
+    onNotification: (data) => {
+      if (data.type !== 'interview') return;
+      addNotification({ id: data.id, type: 'interview', message: data.message, time: new Date().toISOString(), is_read: false });
+    },
   });
 
   const baseNavItems = getFilteredMenu(hasAnyPermission, hasPermission, user);

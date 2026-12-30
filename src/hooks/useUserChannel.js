@@ -20,6 +20,7 @@ export const useUserChannel = ({
   onReminderAssigned,
   onReminderStatusUpdated,
   onReminderRemarkAdded,
+  onNotification,
 } = {}) => {
   const { pusher, isReady } = usePusher();
   const { user } = useAuth();
@@ -43,6 +44,7 @@ export const useUserChannel = ({
   const onReminderAssignedRef = useRef(onReminderAssigned);
   const onReminderStatusUpdatedRef = useRef(onReminderStatusUpdated);
   const onReminderRemarkAddedRef = useRef(onReminderRemarkAdded);
+  const onNotificationRef = useRef(onNotification);
 
   // Update refs on every render (no re-subscription needed)
   useEffect(() => {
@@ -63,6 +65,7 @@ export const useUserChannel = ({
     onReminderAssignedRef.current = onReminderAssigned;
     onReminderStatusUpdatedRef.current = onReminderStatusUpdated;
     onReminderRemarkAddedRef.current = onReminderRemarkAdded;
+    onNotificationRef.current = onNotification;
   });
 
   useEffect(() => {
@@ -88,6 +91,7 @@ export const useUserChannel = ({
     const handleReminderAssigned = (data) => onReminderAssignedRef.current?.(data);
     const handleReminderStatus = (data) => onReminderStatusUpdatedRef.current?.(data);
     const handleReminderRemark = (data) => onReminderRemarkAddedRef.current?.(data);
+    const handleNotification = (data) => onNotificationRef.current?.(data);
 
     channelRef.current.bind('task.assigned', handleTaskAssigned);
     channelRef.current.bind('task.status_updated', handleTaskStatus);
@@ -106,6 +110,7 @@ export const useUserChannel = ({
     channelRef.current.bind('reminder.assigned', handleReminderAssigned);
     channelRef.current.bind('reminder.status_updated', handleReminderStatus);
     channelRef.current.bind('reminder.remark_added', handleReminderRemark);
+    channelRef.current.bind('new-notification', handleNotification);
 
     return () => {
       channelRef.current?.unbind('task.assigned', handleTaskAssigned);
@@ -125,6 +130,7 @@ export const useUserChannel = ({
       channelRef.current?.unbind('reminder.assigned', handleReminderAssigned);
       channelRef.current?.unbind('reminder.status_updated', handleReminderStatus);
       channelRef.current?.unbind('reminder.remark_added', handleReminderRemark);
+      channelRef.current?.unbind('new-notification', handleNotification);
     };
   }, [isReady, pusher, user?.id]);
 };

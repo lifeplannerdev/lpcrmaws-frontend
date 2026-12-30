@@ -1,8 +1,8 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
-import { createServer, interview, reply } from './candidatesTestServer';
+import { createServer, interview, reply, lostAnswer } from './candidatesTestServer';
 
 const ctx = vi.hoisted(() => ({ api: null, perms: [] }));
 vi.mock('../context/ApiContext', () => ({ useApi: () => ctx.api }));
@@ -26,6 +26,7 @@ beforeEach(() => {
   ctx.api = { authFetch: server.authFetch, apiBaseUrl: '/api' };
   ctx.perms = [];
 });
+afterEach(() => vi.restoreAllMocks());
 const show = (node, entry = '/') => render(<MemoryRouter initialEntries={[entry]}>{node}</MemoryRouter>);
 
 describe('openings', () => {
@@ -55,6 +56,38 @@ describe('openings', () => {
     await waitFor(() => expect(server.sent('POST', 'job-openings/')[0]?.body).toEqual({
       company: 'LP', title: 'Trainer', location: '', openings: 2, owner: null,
     }));
+  });
+
+  it('does not add an opening again after a lost answer', async () => {
+    server.routes['GET job-openings/'] = answer(true);
+    server.routes['POST job-openings/'] = lostAnswer;
+    show(<CandidateOpeningsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /add opening/i }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(/title/i), { target: { value: 'Trainer' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /^add$/i }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/check/i);
+    expect(within(dialog).queryByRole('button', { name: /^add$/i })).toBeNull();
+    fireEvent.submit(dialog.querySelector('form'));
+    expect(server.sent('POST', 'job-openings/')).toHaveLength(1);
+    expect(server.sent('GET', 'job-openings/')).toHaveLength(2);
+    fireEvent.click(within(dialog).getByRole('button', { name: /close and check/i }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('asks before dropping a typed opening, and asks the server for owners of its company', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    server.routes['GET job-openings/'] = answer(true);
+    server.routes['GET candidate-staff/'] = { results: [{ id: 12, name: 'Flag Person', role: 'HR', company: 'FLAG' }] };
+    show(<CandidateOpeningsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /add opening/i }));
+    fireEvent.focus(screen.getByLabelText('Owner'));
+    expect(await screen.findByRole('button', { name: /flag person/i })).toBeInTheDocument();
+    expect(server.sent('GET', 'candidate-staff/')[0].query).toEqual({ company: 'LP' });
+    fireEvent.change(screen.getByLabelText(/title/i), { target: { value: 'Trainer' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText(/title/i)).toHaveValue('Trainer');
   });
 
   it('closes an opening', async () => {

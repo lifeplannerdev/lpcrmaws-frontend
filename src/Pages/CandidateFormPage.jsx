@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -6,9 +6,10 @@ import FormField from '../Components/handover/FormField';
 import { inputClass, primaryButtonClass, secondaryButtonClass } from '../Components/handover/itemTypes';
 import StaffPicker from '../Components/candidates/StaffPicker';
 import { ErrorPanel, FormMessage, Page, PageSkeleton, panelClass } from '../Components/candidates/parts';
-import { seesAllCompanies } from '../Components/candidates/access';
+import { canRead, seesAllCompanies } from '../Components/candidates/access';
+import { isChanged, okToDiscard } from '../Components/candidates/discard';
 import { FILE_ACCEPT, checkFile } from '../Components/candidates/format';
-import { COMPANIES, companyLabel } from '../Components/candidates/stages';
+import { COMPANIES, companyLabel, stageOf } from '../Components/candidates/stages';
 import { useAuth } from '../context/AuthContext';
 import { usePermissions } from '../context/PermissionsContext';
 import { useCandidatesApi } from '../hooks/useCandidatesApi';
@@ -36,7 +37,7 @@ const samePerson = (c, v) => c.name.trim().toLowerCase() === v.name.toLowerCase(
   && ((v.phone && lastDigits(c.phone) === lastDigits(v.phone))
     || (v.email && c.email?.toLowerCase() === v.email.toLowerCase()));
 
-function CandidateForm({ candidate, openings, openingsError, reloadOpenings }) {
+function CandidateForm({ candidate, openings, openingsError, reloadOpenings, onDirty }) {
   const api = useCandidatesApi();
   const navigate = useNavigate();
   const { state } = useLocation();
@@ -46,7 +47,11 @@ function CandidateForm({ candidate, openings, openingsError, reloadOpenings }) {
   const [form, setForm] = useState(start);
   const [resume, setResume] = useState(null);
   const [unsure, setUnsure] = useState(false); // an earlier attempt got no answer
-  const { saving, message, run, refuse, errorFor } = useSubmit(FIELDS);
+  const reads = canRead(hasPermission);
+  // Someone who cannot search the candidates cannot find out whether a lost one was saved.
+  const { saving, message, blocked, run, refuse, errorFor } = useSubmit(FIELDS, { once: !candidate && !reads });
+  const dirty = !blocked && (isChanged(form, start) || Boolean(resume));
+  useEffect(() => onDirty(dirty), [onDirty, dirty]);
   const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
 
   const choices = openings.filter((o) => o.company === form.company || String(o.id) === form.opening);
@@ -68,6 +73,12 @@ function CandidateForm({ candidate, openings, openingsError, reloadOpenings }) {
   };
 
   const finish = (saved, text) => {
+    if (!reads) {
+      const twins = (saved.duplicates || []).map((d) => `${d.name} (${stageOf(d.stage).label})`).join(', ');
+      toast.success(twins ? `${text}. The same phone or email is also on: ${twins}` : text);
+      navigate('/candidates', { replace: true });
+      return;
+    }
     toast.success(text);
     navigate(`/candidates/${saved.id}`, { replace: true, state: { from: state?.from, duplicates: saved.duplicates || [] } });
   };
@@ -128,7 +139,7 @@ function CandidateForm({ candidate, openings, openingsError, reloadOpenings }) {
 
   return (
     <form onSubmit={submit} noValidate className={`${panelClass} p-4 sm:p-6 max-w-3xl space-y-5`}>
-      <FormMessage>{message}</FormMessage>
+      <FormMessage>{blocked ? 'No answer from the server. It may have been saved, so ask someone who can see the candidates before you add it again.' : message}</FormMessage>
       <div className="grid sm:grid-cols-2 gap-5">
         {input('name', 'Name', { required: true })}
         {seesAllCompanies(hasPermission) || !form.company ? (
@@ -187,11 +198,13 @@ function CandidateForm({ candidate, openings, openingsError, reloadOpenings }) {
         )}
       </FormField>
       <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
-        <button type="button" onClick={() => navigate(-1)} disabled={saving} className={secondaryButtonClass}>Cancel</button>
-        <button type="submit" disabled={saving} className={primaryButtonClass}>
-          {saving && <Loader2 size={16} className="motion-safe:animate-spin" aria-hidden="true" />}
-          {saving ? 'Saving...' : candidate ? 'Save changes' : unsure ? 'Try again' : 'Add candidate'}
-        </button>
+        <button type="button" onClick={() => { if (okToDiscard(dirty)) navigate(-1); }} disabled={saving} className={secondaryButtonClass}>{blocked ? 'Close' : 'Cancel'}</button>
+        {!blocked && (
+          <button type="submit" disabled={saving} className={primaryButtonClass}>
+            {saving && <Loader2 size={16} className="motion-safe:animate-spin" aria-hidden="true" />}
+            {saving ? 'Saving...' : candidate ? 'Save changes' : unsure ? 'Try again' : 'Add candidate'}
+          </button>
+        )}
       </div>
     </form>
   );
@@ -203,14 +216,15 @@ function CandidateFormScreen({ id }) {
   const { data, error, reload } = useLoad(useCallback(() => (id ? api.detail(id) : Promise.resolve(null)), [api, id]));
   const { data: openings, error: openingsError, reload: reloadOpenings } = useLoad(useCallback(() => api.openings('open'), [api]));
   const ready = !id || data;
+  const [dirty, setDirty] = useState(false);
 
   return (
-    <Page back={`/candidates${state?.from || ''}`} title={id ? 'Edit candidate' : 'Add candidate'}>
+    <Page back={`/candidates${state?.from || ''}`} onBack={() => okToDiscard(dirty)} title={id ? 'Edit candidate' : 'Add candidate'}>
       {error && <ErrorPanel title="Could not load this candidate." error={error} onRetry={error.status === 404 ? undefined : reload} />}
       {!error && !ready && <PageSkeleton label="Loading candidate" />}
       {!error && id && data && !data.can?.edit && <ErrorPanel title="You cannot edit this candidate." />}
       {!error && ready && (!id || data.can?.edit) && (
-        <CandidateForm candidate={id ? data : null} openings={openings?.results || []} openingsError={openingsError} reloadOpenings={reloadOpenings} />
+        <CandidateForm candidate={id ? data : null} openings={openings?.results || []} openingsError={openingsError} reloadOpenings={reloadOpenings} onDirty={setDirty} />
       )}
     </Page>
   );

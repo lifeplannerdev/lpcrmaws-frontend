@@ -97,6 +97,28 @@ describe('what a person may do', () => {
     expect(await screen.findByRole('link', { name: /add candidate/i })).toHaveAttribute('href', '/candidates/new');
   });
 
+  it('gives someone who may only add candidates the Add button instead of an error', async () => {
+    ctx.perms = ['candidates:create'];
+    server.routes[LIST] = () => reply({ detail: 'You do not have permission to perform this action.' }, 403);
+    open();
+    expect(await screen.findByRole('link', { name: /add candidate/i })).toHaveAttribute('href', '/candidates/new');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('searchbox', { name: /search/i })).toBeNull();
+    expect(screen.queryByRole('link', { name: /my interviews/i })).toBeNull(); // the server refuses that too
+  });
+
+  it('asks for open openings only, and for owners of the chosen company', async () => {
+    ctx.perms = ['candidates:read_any'];
+    server.routes['GET candidate-staff/'] = { results: [{ id: 12, name: 'Flag Person', role: 'HR', company: 'FLAG' }] };
+    open('/candidates?company=FDS');
+    await screen.findByText('Anu Nair');
+    expect(server.sent('GET', 'job-openings/')[0].query).toEqual({ status: 'open' });
+    fireEvent.click(screen.getByRole('button', { name: /^filters/i }));
+    fireEvent.focus(screen.getByLabelText('Owner'));
+    expect(await screen.findByRole('button', { name: /flag person/i })).toBeInTheDocument();
+    expect(server.sent('GET', 'candidate-staff/')[0].query).toEqual({ company: 'FDS' });
+  });
+
   it('offers the company filter only to people who see every company', async () => {
     const { unmount } = open();
     await screen.findByText('Anu Nair');
@@ -157,6 +179,44 @@ describe('board', () => {
     await waitFor(() => expect(server.sent('POST', 'candidates/1/stage/')[0].body).toEqual({ stage: 'interview' }));
     await act(async () => finish());
     expect(within(column('Interview')).getByText('2')).toBeInTheDocument();
+  });
+
+  it('does not let a read that began before a move put the card back', async () => {
+    const answers = [];
+    await openBoard();
+    server.routes[LIST] = ({ query }) => new Promise((done) => {
+      answers.push(() => done(page(people.filter((p) => p.stage === query.stage))));
+    });
+    server.routes['POST candidates/1/stage/'] = candidate({ stage: 'interview' });
+    fireEvent.click(screen.getByRole('button', { name: /^filters/i }));
+    fireEvent.click(screen.getByLabelText(/archived only/i));
+    await waitFor(() => expect(answers).toHaveLength(7));
+    move(column('Applied'), 'interview');
+    await waitFor(() => expect(server.sent('POST', 'candidates/1/stage/')).toHaveLength(1));
+    server.routes[LIST] = ({ query }) => page(query.stage === 'interview' ? [candidate({ stage: 'interview', name: 'Anu Fresh' })] : []);
+    await act(async () => answers.forEach((answer) => answer()));
+    expect(await within(column('Interview')).findByText('Anu Fresh')).toBeInTheDocument();
+    expect(within(column('Applied')).queryByText('Anu Nair')).toBeNull();
+  });
+
+  it('keeps the card in its new column while a read answers before the move does', async () => {
+    let finish;
+    await openBoard();
+    server.routes['POST candidates/1/stage/'] = () => new Promise((done) => {
+      finish = () => {
+        server.routes[LIST] = ({ query }) => page(query.stage === 'interview' ? [candidate({ stage: 'interview', name: 'Anu Fresh' })] : []);
+        done(reply(candidate({ stage: 'interview' })));
+      };
+    });
+    move(column('Applied'), 'interview');
+    const before = listCalls().length;
+    fireEvent.click(screen.getByRole('button', { name: /^filters/i }));
+    fireEvent.click(screen.getByLabelText(/archived only/i));
+    await waitFor(() => expect(listCalls()).toHaveLength(before + 7));
+    await act(async () => {});
+    expect(within(column('Interview')).getByText('Anu Nair')).toBeInTheDocument();
+    await act(async () => finish());
+    expect(await within(column('Interview')).findByText('Anu Fresh')).toBeInTheDocument();
   });
 
   it('puts the card back when the server refuses', async () => {

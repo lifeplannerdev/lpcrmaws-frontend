@@ -6,7 +6,7 @@ import CandidateBoard from '../Components/candidates/CandidateBoard';
 import CandidateList from '../Components/candidates/CandidateList';
 import StaffPicker from '../Components/candidates/StaffPicker';
 import { EmptyPanel, ErrorPanel, Page, RowsSkeleton, focusRing } from '../Components/candidates/parts';
-import { seesAllCompanies } from '../Components/candidates/access';
+import { canInterview, seesAllCompanies } from '../Components/candidates/access';
 import { COMPANIES, STAGES } from '../Components/candidates/stages';
 import { useStageMove } from '../Components/candidates/useStageMove';
 import { inputClass, primaryButtonClass, secondaryButtonClass } from '../Components/handover/itemTypes';
@@ -66,16 +66,17 @@ export default function CandidatesPage() {
     const filters = { search, opening, owner: ownerId, company, archived };
     return view === 'board' ? api.board(filters) : api.list({ ...filters, stage, page });
   }, [api, view, search, stage, opening, ownerId, company, archived, page]);
-  const { data: answer, error, loading, reload, setData } = useLoad(load);
+  const { data: answer, error, loading, reload, setData, hold } = useLoad(load);
   const data = answer && Boolean(answer.columns) === (view === 'board') ? answer : null;
 
-  const loadOpenings = useCallback(() => api.openings(), [api]);
+  const loadOpenings = useCallback(() => api.openings('open'), [api]);
   const { data: openingData, error: openingError } = useLoad(loadOpenings);
   const openings = (openingData?.results || []).filter((o) => !company || o.company === company);
 
   const { move, dialog } = useStageMove({
     show: useCallback((c) => setData((d) => placeOnBoard(d, c)), [setData]),
     reload,
+    hold,
   });
 
   const counts = answer?.stage_counts || {};
@@ -89,10 +90,26 @@ export default function CandidatesPage() {
     setParams(view === 'board' ? { view } : {}, { replace: true });
   };
 
-  const addLink = answer?.can?.create && (
+  // Someone may add candidates without the right to see them.
+  const refused = error?.status === 403;
+  const addLink = (refused ? hasPermission('candidates:create') : answer?.can?.create) && (
     <Link to="/candidates/new" className={primaryButtonClass}><Plus size={16} aria-hidden="true" /> Add candidate</Link>
   );
   const empty = data && (view === 'board' ? total === 0 : data.results.length === 0);
+
+  if (refused) {
+    return (
+      <Page title="Candidates" icon={Users}>
+        <EmptyPanel
+          icon={Users}
+          title="You cannot see the candidates"
+          text={addLink ? 'You can add new ones. To see the list, ask for the right to view candidates.' : 'Ask for the right to view candidates.'}
+        >
+          {addLink}
+        </EmptyPanel>
+      </Page>
+    );
+  }
 
   return (
     <Page
@@ -101,7 +118,9 @@ export default function CandidatesPage() {
       subtitle="Who is at which step, and when the next interview is."
       actions={(
         <>
-          <Link to="/candidates/my-interviews" className={secondaryButtonClass}><CalendarClock size={16} aria-hidden="true" /> My interviews</Link>
+          {canInterview(hasPermission) && (
+            <Link to="/candidates/my-interviews" className={secondaryButtonClass}><CalendarClock size={16} aria-hidden="true" /> My interviews</Link>
+          )}
           <Link to="/candidates/openings" className={secondaryButtonClass}><Briefcase size={16} aria-hidden="true" /> Openings</Link>
           {addLink}
         </>
@@ -146,10 +165,10 @@ export default function CandidatesPage() {
           <label htmlFor="filter-opening" className="block text-sm font-medium text-gray-800 mb-1">Opening</label>
           <select id="filter-opening" value={opening} disabled={Boolean(openingError)} onChange={(e) => set({ opening: e.target.value })} className={`${inputClass} min-h-[44px]`}>
             <option value="">{openingError ? 'Openings could not be loaded' : 'All openings'}</option>
-            {openings.map((o) => <option key={o.id} value={o.id}>{o.title}{o.status === 'closed' ? ' (closed)' : ''}</option>)}
+            {openings.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
           </select>
         </div>
-        <StaffPicker id="filter-owner" label="Owner" selected={owner} onChange={setOwner} floating />
+        <StaffPicker id="filter-owner" label="Owner" company={company} selected={owner} onChange={setOwner} floating />
         <label className="flex items-center gap-3 min-h-[44px] sm:mt-6 text-sm font-medium text-gray-800 cursor-pointer">
           <input type="checkbox" checked={Boolean(archived)} onChange={(e) => set({ archived: e.target.checked ? '1' : '' })} className="h-5 w-5 rounded border-gray-300 accent-indigo-600" />
           Archived only

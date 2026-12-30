@@ -112,7 +112,7 @@ export function useCandidatesApi() {
       sendFeedback: (id, values) => send('POST', `candidate-interviews/${id}/feedback/`, values),
       myInterviews: () => get('candidate-interviews/mine/'),
       hire: (id, userId) => send('POST', `candidates/${id}/hire/`, { user_id: userId }),
-      staff: (search) => get(`candidate-staff/${buildQuery({ search })}`),
+      staff: (filters) => get(`candidate-staff/${buildQuery(filters)}`),
       openings: (status) => get(`job-openings/${buildQuery({ status })}`),
       addOpening: (values) => send('POST', 'job-openings/', values),
       updateOpening: (id, values) => send('PATCH', `job-openings/${id}/`, values),

@@ -6,13 +6,15 @@ import { stageOf } from './stages';
 
 // Moves a candidate. A plain move shows at once and is put back on failure; rejecting and hiring ask first.
 // show(candidate) draws the candidate in its (new) stage, reload() asks the server for the truth.
-export function useStageMove({ show, reload }) {
+// hold() keeps slower reads off the screen until the move is answered; `reloadAfter` also reads again after a success.
+export function useStageMove({ show, reload, hold, reloadAfter = false }) {
   const api = useCandidatesApi();
   const [asking, setAsking] = useState(null);
   const moving = useRef(new Set());
 
   const done = (candidate) => {
     show(candidate);
+    if (reloadAfter) reload();
     toast.success(`${candidate.name} is now in ${stageOf(candidate.stage).label}`);
   };
 
@@ -23,6 +25,7 @@ export function useStageMove({ show, reload }) {
       return;
     }
     moving.current.add(candidate.id);
+    const release = hold();
     show({ ...candidate, stage });
     try {
       done(await api.moveStage(candidate.id, stage));
@@ -32,6 +35,7 @@ export function useStageMove({ show, reload }) {
       toast.error(err.message);
     } finally {
       moving.current.delete(candidate.id);
+      release();
     }
   };
 
