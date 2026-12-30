@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { Suspense, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
 import { Toaster } from 'react-hot-toast';
 import { useAuth } from './context/AuthContext';
@@ -31,9 +31,8 @@ import PenaltyLibraryPage from "./Pages/PenaltyLibraryPage.jsx";
 import CallAnalyticsPage from "./Pages/CallAnalyticsPage.jsx";
 import ChatPage from "./Pages/ChatPage.jsx";
 import AllFollowUpsPage from './Pages/AllFollowUpsPage';
-import CandidatesPage from "./Pages/CandidatesPage";
-import CandidateDetailPage from "./Pages/CandidateDetailPage";
-import CandidateFormPage from "./Pages/CandidateFormPage";
+import { candidatesHome } from "./Components/candidates/access";
+import { lazyPage } from "./Components/candidates/lazyPage";
 import AssetManagementPage from "./Pages/AssetManagementPage.jsx";
 import FeesManagementPage from "./Pages/FeesManagementPage.jsx";
 import RoleManagementPage from "./Pages/RoleManagementPage.jsx";
@@ -85,6 +84,12 @@ import ReceiptVerifyPage from './Pages/ReceiptVerifyPage.jsx';
 import ReceiptsMasterPage from './Pages/Fees/ReceiptsMasterPage.jsx';
 import GlobalFeesPage from './Pages/Fees/GlobalFeesPage.jsx';
 
+const CandidatesPage = lazyPage(() => import('./Pages/CandidatesPage'));
+const CandidateDetailPage = lazyPage(() => import('./Pages/CandidateDetailPage'));
+const CandidateFormPage = lazyPage(() => import('./Pages/CandidateFormPage'));
+const CandidateOpeningsPage = lazyPage(() => import('./Pages/CandidateOpeningsPage'));
+const MyInterviewsPage = lazyPage(() => import('./Pages/MyInterviewsPage'));
+
 const ProtectedRoute = ({ children }) => {
   const { isAuthenticated, loading } = useAuth();
   if (loading) return null;
@@ -111,6 +116,13 @@ const PermissionRoute = ({ children, resources = [], permissions = [], roles = [
   return allowed ? children : <Navigate to="/" replace />;
 };
 
+// Someone who only interviews, or only manages openings, lands on the page they can use.
+const CandidatesRoute = ({ children }) => {
+  const { permissions } = usePermissions();
+  const home = candidatesHome(permissions);
+  return home === '/candidates' ? children : <Navigate to={home} replace />;
+};
+
 export default function App() {
   const { user, isAuthenticated } = useAuth();
   
@@ -131,6 +143,7 @@ export default function App() {
       <GlobalReminderNotifier />
       <GlobalFollowUpNotifier />
       {isAuthenticated && <ChatPopupHost />}
+      <Suspense fallback={<div role="status" aria-label="Loading page" className="min-h-screen bg-gray-50" />}>
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/verify-receipt/:token" element={<ReceiptVerifyPage />} />
@@ -175,10 +188,13 @@ export default function App() {
         <Route path="/hr/attendance" element={<PermissionRoute resources={['staff']}><AttendanceDocumentsPage /></PermissionRoute>} />
         <Route path="/hr/penalties" element={<PermissionRoute resources={['penalties']}><PenaltyManagementPage /></PermissionRoute>} />
           <Route path="/hr/penalty-library" element={<PermissionRoute resources={['penalties']}><PenaltyLibraryPage /></PermissionRoute>} />
-        <Route path="/candidates" element={<PermissionRoute resources={['candidates']}><CandidatesPage /></PermissionRoute>} />
-        <Route path="/candidates/new" element={<PermissionRoute resources={['candidates']}><CandidateFormPage /></PermissionRoute>} />
-        <Route path="/candidates/edit/:id" element={<PermissionRoute resources={['candidates']}><CandidateFormPage /></PermissionRoute>} />
-        <Route path="/candidates/:id" element={<PermissionRoute resources={['candidates']}><CandidateDetailPage /></PermissionRoute>} />
+        <Route path="/candidates" element={<PermissionRoute resources={['candidates']}><CandidatesRoute><CandidatesPage /></CandidatesRoute></PermissionRoute>} />
+        <Route path="/candidates/new" element={<PermissionRoute resources={['candidates']}><CandidatesRoute><CandidateFormPage /></CandidatesRoute></PermissionRoute>} />
+        <Route path="/candidates/edit/:id" element={<PermissionRoute resources={['candidates']}><CandidatesRoute><CandidateFormPage /></CandidatesRoute></PermissionRoute>} />
+        <Route path="/candidates/:id" element={<PermissionRoute resources={['candidates']}><CandidatesRoute><CandidateDetailPage /></CandidatesRoute></PermissionRoute>} />
+        <Route path="/candidates/openings" element={<PermissionRoute resources={['candidates']}><CandidateOpeningsPage /></PermissionRoute>} />
+        {/* The server lists only interviews assigned to the person, whatever permissions they hold. */}
+        <Route path="/candidates/my-interviews" element={<ProtectedRoute><MyInterviewsPage /></ProtectedRoute>} />
         <Route path="/chat" element={<ProtectedRoute><ChatPage /></ProtectedRoute>} />
         
         <Route path="/call-analytics" element={<PermissionRoute resources={['voxbay']}><CallAnalyticsPage /></PermissionRoute>} />
@@ -226,6 +242,7 @@ export default function App() {
 
         <Route path="*" element={<div>404 Not Found</div>} />
       </Routes>
+      </Suspense>
       </MailComposeProvider>
     </Router>
   );

@@ -45,7 +45,9 @@ const NotificationBell = ({ notifications, unreadCount, onClearNotifications, on
     const type = n.type?.toLowerCase() || '';
     const msg = n.message?.toLowerCase() || '';
 
-    if (type === 'report' || msg.includes('report')) {
+    if (type === 'interview') {
+      route = '/candidates/my-interviews';
+    } else if (type === 'report' || msg.includes('report')) {
       route = `/reports/view/${n.related_id}`;
     } else if (type === 'task' || msg.includes('task')) {
       route = `/tasks/${n.related_id}`;
