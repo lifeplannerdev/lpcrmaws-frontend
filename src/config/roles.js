@@ -25,6 +25,7 @@ import {
   FileSpreadsheet,
   ArrowRightLeft
 } from "lucide-react";
+import { PIPELINE_PERMISSIONS } from "../Components/candidates/access";
 
 export const masterNavigation = [
   { id: "overview", label: "Overview", icon: FileText, path: "/", category: "overview", description: "Executive overview & quick stats" },
@@ -50,7 +51,8 @@ export const masterNavigation = [
 
   // ── HR & Operations ──
   { id: "staff", label: "Staff", icon: UserCheck, path: "/staff", requiredResource: "staff", category: "hr", description: "Team directory, profiles & credentials" },
-  { id: "candidates", label: "Candidates", icon: Users, path: "/candidates", requiredResource: "candidates", category: "hr", description: "Job applicants & hiring pipeline" },
+  { id: "candidates", label: "Candidates", icon: Users, path: "/candidates", requiredPermissions: [...PIPELINE_PERMISSIONS, "candidates:manage_openings"], category: "hr", description: "Job applicants & hiring pipeline" },
+  { id: "myInterviews", label: "My Interviews", icon: CalendarClock, path: "/candidates/my-interviews", requiredPermissions: ["candidates:interview"], category: "hr", description: "Candidates you interview & your feedback" },
   { id: "attendanceDocs", label: "Attendance Docs", icon: FolderClock, path: "/hr/attendance", requiredResource: "staff", category: "hr", description: "Staff monthly attendance & leave docs" },
   { id: "penalties", label: "Penalties", icon: ShieldAlert, path: "/hr/penalties", requiredResource: "penalties", category: "hr", description: "Staff disciplinary records & penalties" },
     { id: "penaltyLibrary", label: "Penalty Library", icon: ShieldAlert, path: "/hr/penalty-library", requiredResource: "penalties", category: "hr", description: "Manage penalty types and default amounts" },

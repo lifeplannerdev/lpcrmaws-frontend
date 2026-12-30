@@ -1,7 +1,7 @@
 // Components/layouts/NotificationBell.jsx
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, CheckCheck, Trash2, ClipboardList, UserPlus, MessageSquare, FileText, AlertTriangle, Settings } from 'lucide-react';
+import { Bell, CheckCheck, Trash2, ClipboardList, UserPlus, MessageSquare, FileText, AlertTriangle, Settings, CalendarClock } from 'lucide-react';
 import { openNotificationSettings } from '../../utils/chatNotifySettings';
 
 const iconMap = {
@@ -9,6 +9,7 @@ const iconMap = {
   lead: <UserPlus size={14} className="text-emerald-500" />,
   chat: <MessageSquare size={14} className="text-blue-500" />,
   report: <FileText size={14} className="text-orange-500" />,
+  interview: <CalendarClock size={14} className="text-indigo-500" />,
   document: <AlertTriangle size={14} className="text-amber-500" />
 };
 
@@ -39,6 +40,10 @@ const NotificationBell = ({ notifications, unreadCount, onClearNotifications, on
 
   const handleNotificationClick = (n) => {
     setOpen(false);
+    if (n.type === 'interview') {
+      navigate('/candidates/my-interviews'); // a live alert carries no related_id
+      return;
+    }
     if (!n.related_id) return;
     
     let route = '';

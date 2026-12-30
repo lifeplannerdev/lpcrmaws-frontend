@@ -7,11 +7,12 @@ import SecuritySection from "../Components/staffs/newstaff/SecuritySection";
 import Alert from "../Components/common/Alert";
 import Card from "../Components/common/Card";
 import { initialFormData } from "../Components/utils/staffConstants";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { usePermissions } from "../context/PermissionsContext";
 
 export default function AddStaffPage() {
+  const location = useLocation();
   const { accessToken, user } = useAuth();
   const { hasPermission } = usePermissions();
   const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
@@ -19,7 +20,7 @@ export default function AddStaffPage() {
   const hasDualAccess = hasPermission('staff:access_flag');
   const canEditStaff = hasPermission('staff:edit_any') || hasPermission('staff:edit_tenant');
 
-  const [formData, setFormData] = useState(initialFormData);
+  const [formData, setFormData] = useState(() => ({ ...initialFormData, ...location.state?.prefill }));
   const [submitted, setSubmitted] = useState(false);
   const [errors, setErrors] = useState({});
   const [branches, setBranches] = useState([]);
