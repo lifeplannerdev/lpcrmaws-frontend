@@ -62,7 +62,7 @@ export default function InterviewDialog({ candidate, interview, onSubmit, onClos
           id="interview-people"
           label="Interviewers"
           multiple
-          forInterview
+          purpose="interviewer"
           company={candidate.company}
           selected={form.interviewers}
           onChange={(interviewers) => setForm((f) => ({ ...f, interviewers }))}

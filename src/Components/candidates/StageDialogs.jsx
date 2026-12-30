@@ -68,6 +68,7 @@ export function HireDialog({ candidate, onSubmit, onClose }) {
         <FormMessage>{message}</FormMessage>
         <StaffPicker
           id="hire-staff"
+          purpose="hire"
           label="Staff record"
           required
           selected={person}

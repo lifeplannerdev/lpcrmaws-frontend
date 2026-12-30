@@ -269,7 +269,7 @@ describe('candidate page', () => {
     fireEvent.focus(within(dialog).getByLabelText(/staff record/i));
     const person = await within(dialog).findByRole('button', { name: /ivy interviewer/i });
     expect(within(dialog).getByRole('button', { name: /flag person/i })).toBeInTheDocument();
-    expect(server.sent('GET', 'candidate-staff/')[0].query).toEqual({ company: 'LP' });
+    expect(server.sent('GET', 'candidate-staff/')[0].query).toEqual({ company: 'LP', for: 'hire' });
     expect(within(dialog).queryByRole('link', { name: /add staff/i })).toBeNull();
     fireEvent.click(person);
     fireEvent.click(within(dialog).getByRole('button', { name: /mark as hired/i }));

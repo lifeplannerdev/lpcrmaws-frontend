@@ -9,14 +9,14 @@ import { focusRing } from './parts';
 
 const NOTHING = Promise.resolve({ results: [] });
 
-// Search and choose staff. `selected` is a list of {id, name}; The server narrows them to people who fit
-// `company` and, with `forInterview`, who may open an interview. Nothing is filtered here: some staff work for every company.
-export default function StaffPicker({ id, label, selected, onChange, multiple = false, company, forInterview = false, hint, error, required, floating = false }) {
+// Search and choose staff. `selected` is a list of {id, name}. The server narrows them to people who fit
+// `company` and `purpose` ('interviewer' or 'hire'). Nothing is filtered here: some staff work for every company.
+export default function StaffPicker({ id, label, selected, onChange, multiple = false, company, purpose, hint, error, required, floating = false }) {
   const api = useCandidatesApi();
   const [text, setText] = useState('');
   const [open, setOpen] = useState(false);
   const search = useDebounced(text.trim());
-  const load = useCallback(() => (open ? api.staff({ search, company, for: forInterview ? 'interviewer' : '' }) : NOTHING), [api, open, search, company, forInterview]);
+  const load = useCallback(() => (open ? api.staff({ search, company, for: purpose }) : NOTHING), [api, open, search, company, purpose]);
   const { data, error: failed, loading, reload } = useLoad(load);
 
   const options = (data?.results || []).filter((p) => !selected.some((s) => s.id === p.id));
