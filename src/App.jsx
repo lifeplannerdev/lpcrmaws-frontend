@@ -31,6 +31,7 @@ import PenaltyLibraryPage from "./Pages/PenaltyLibraryPage.jsx";
 import CallAnalyticsPage from "./Pages/CallAnalyticsPage.jsx";
 import ChatPage from "./Pages/ChatPage.jsx";
 import AllFollowUpsPage from './Pages/AllFollowUpsPage';
+import { MANAGE as CONTENT_MANAGE, MEMBER as CONTENT_MEMBER } from './Components/contentTasks/constants';
 import { candidatesHome } from "./Components/candidates/access";
 import { lazyPage } from "./Components/candidates/lazyPage";
 import AssetManagementPage from "./Pages/AssetManagementPage.jsx";
@@ -83,6 +84,8 @@ import FlagSettingsPage from './Pages/FLAG/SettingsPage.jsx';
 import ReceiptVerifyPage from './Pages/ReceiptVerifyPage.jsx';
 import ReceiptsMasterPage from './Pages/Fees/ReceiptsMasterPage.jsx';
 import GlobalFeesPage from './Pages/Fees/GlobalFeesPage.jsx';
+
+const ContentTasksPage = lazyPage(() => import('./Pages/Processing/ContentTasksPage'));
 
 const CandidatesPage = lazyPage(() => import('./Pages/CandidatesPage'));
 const CandidateDetailPage = lazyPage(() => import('./Pages/CandidateDetailPage'));
@@ -168,6 +171,7 @@ export default function App() {
         <Route path="/staff/tasks" element={<PermissionRoute resources={['tasks']}><TasksPage /></PermissionRoute>} />
         <Route path="/mytasks" element={<PermissionRoute resources={['tasks']}><TasksPage isMyTasks={true} /></PermissionRoute>} />
         <Route path="/reminders" element={<PermissionRoute permissions={['processing:reminders_admin', 'processing:reminders_users']}><RemindersPage /></PermissionRoute>} />
+        <Route path="/processing/weekly-tasks" element={<PermissionRoute permissions={[CONTENT_MANAGE, CONTENT_MEMBER]}><ContentTasksPage /></PermissionRoute>} />
         <Route path="/tasks/new" element={<PermissionRoute resources={['tasks']}><TaskFormPage /></PermissionRoute>} />
         <Route path="/tasks/:id" element={<PermissionRoute resources={['tasks']}><TaskViewPage /></PermissionRoute>} />
         <Route path="/tasks/edit/:id" element={<PermissionRoute resources={['tasks']}><TaskFormPage /></PermissionRoute>} />
