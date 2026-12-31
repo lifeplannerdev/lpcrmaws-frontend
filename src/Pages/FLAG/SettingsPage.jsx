@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import Navbar from '../../Components/layouts/Navbar';
 import { useAuth } from '../../context/AuthContext';
 import { usePermissions } from '../../context/PermissionsContext';
+import { serverMessage } from '../../utils/serverMessage';
 import { Settings, MapPin, GraduationCap, Package, AlertTriangle, Loader2, Plus, Edit2, Trash2 } from 'lucide-react';
 import { Navigate } from 'react-router-dom';
 
@@ -135,7 +136,7 @@ export default function SettingsPage() {
       if (res.ok) {
         fetchData();
       } else {
-        alert('Failed to delete.');
+        alert(serverMessage(await res.json().catch(() => null), 'Failed to delete.'));
       }
     } catch (err) {
       console.error(err);

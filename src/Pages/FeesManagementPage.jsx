@@ -6,6 +6,7 @@ import ReceiptsWorkspace from '../Components/fees/ReceiptsWorkspace';
 import ReceiptStudioModal from '../Components/fees/ReceiptStudioModal';
 import { useAuth } from '../context/AuthContext';
 import { usePermissions } from '../context/PermissionsContext';
+import { serverMessage } from '../utils/serverMessage';
 import { TrendingUp, RefreshCw, Plus, Receipt, AlertTriangle, Repeat, IndianRupee, Download, CheckCircle, Edit2, Trash2, ShieldCheck, FileCheck2, Sparkles, ExternalLink } from 'lucide-react';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
@@ -99,9 +100,12 @@ export default function FeesManagementPage() {
 
   const canManageFees = hasPermission('fees:manage') || hasPermission('flag:fees') || hasPermission('flag:admin');
   const canRestructureFees = hasPermission('fees:restructure') || canManageFees;
-  const canRecordPartial = hasPermission('fees:partial_payment') || canManageFees;
+  // The server takes payments only from these two; flag:fees and flag:admin are refused.
+  const canRecordPayment = hasPermission('fees:manage') || hasPermission('fees:partial_payment');
   const canViewFees = hasAnyPermission('fees') || hasPermission('flag:fees') || hasPermission('flag:admin');
   const canViewAnalytics = hasPermission('fees:analytics') || hasPermission('fees:manage') || hasPermission('flag:admin');
+
+  const shownTab = activeTab === 'recordPayment' && !canRecordPayment ? 'installments' : activeTab;
 
   const selectedAccount = useMemo(
     () => accounts.find((account) => account.id === selectedAccountId) || null,
@@ -241,7 +245,7 @@ export default function FeesManagementPage() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.detail || 'Request failed');
+      throw new Error(serverMessage(data, 'Request failed'));
     }
     return data;
   };
@@ -257,7 +261,7 @@ export default function FeesManagementPage() {
       body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || 'Request failed');
+    if (!res.ok) throw new Error(serverMessage(data, 'Request failed'));
     return data;
   };
 
@@ -269,7 +273,7 @@ export default function FeesManagementPage() {
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      throw new Error(data.detail || 'Delete failed');
+      throw new Error(serverMessage(data, 'Delete failed'));
     }
   };
 
@@ -293,7 +297,7 @@ export default function FeesManagementPage() {
   };
 
   const handleEditEntity = (type, entity) => {
-    setEditingEntity({ type, data: { ...entity } });
+    setEditingEntity({ type, original: entity, data: { ...entity } });
   };
 
   const handleSaveEditEntity = async (e) => {
@@ -302,14 +306,17 @@ export default function FeesManagementPage() {
     setSaving(true);
     try {
       let url = '';
+      let body = editingEntity.data;
       if (editingEntity.type === 'ACCOUNT') {
         url = `${API_BASE_URL}/fees/accounts/${editingEntity.data.id}/`;
       } else if (editingEntity.type === 'INSTALLMENT') {
         url = `${API_BASE_URL}/fees/accounts/${selectedAccountId}/installments/${editingEntity.data.id}/`;
+        // An unchanged amount is left out: the server refuses some old ones, such as zero.
+        body = Object.fromEntries(Object.entries(body).filter(([key, value]) => value !== editingEntity.original[key]));
       } else if (editingEntity.type === 'PAYMENT') {
         url = `${API_BASE_URL}/fees/accounts/${selectedAccountId}/payments/${editingEntity.data.id}/`;
       }
-      await patchJson(url, editingEntity.data);
+      await patchJson(url, body);
       setMessage({ type: 'success', text: `${editingEntity.type} updated successfully.` });
       setEditingEntity(null);
       fetchData();
@@ -389,7 +396,7 @@ export default function FeesManagementPage() {
         });
       }
 
-      if (!res.ok) throw new Error('Failed to save template');
+      if (!res.ok) throw new Error(serverMessage(await res.json().catch(() => null), 'Failed to save template'));
 
       setNewTemplateForm({
         company: user?.company || 'FLAG',
@@ -737,7 +744,7 @@ export default function FeesManagementPage() {
             students={students}
             canManageFees={canManageFees}
             canManageSettings={canManageFees}
-            canCreateReceipts={canRecordPartial}
+            canCreateReceipts={canRecordPayment || canManageFees}
           />
         )}
 
@@ -786,17 +793,19 @@ export default function FeesManagementPage() {
                             <p className="text-xs text-gray-500"><span className="font-medium text-gray-700">Campus:</span> {student.branch_name || 'N/A'}</p>
                           </div>
                         </div>
-                        <div className="mt-4 pt-3 border-t border-gray-100 flex gap-2">
-                          <button
-                            onClick={() => {
-                              setCreateForm(prev => ({ ...prev, student: student.id }));
-                              setIsCreateModalOpen(true);
-                            }}
-                            className="w-full flex justify-center items-center gap-2 py-2 px-3 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-lg text-sm font-semibold transition-colors"
-                          >
-                            <Plus size={16} /> Create Account
-                          </button>
-                        </div>
+                        {canManageFees && (
+                          <div className="mt-4 pt-3 border-t border-gray-100 flex gap-2">
+                            <button
+                              onClick={() => {
+                                setCreateForm(prev => ({ ...prev, student: student.id }));
+                                setIsCreateModalOpen(true);
+                              }}
+                              className="w-full flex justify-center items-center gap-2 py-2 px-3 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-lg text-sm font-semibold transition-colors"
+                            >
+                              <Plus size={16} /> Create Account
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -1169,7 +1178,7 @@ export default function FeesManagementPage() {
             <div className="bg-white rounded-3xl shadow-lg border border-gray-100 p-6 min-h-[500px]">
               <div className="flex items-center justify-between mb-6">
                 <h2 className="text-xl font-bold text-gray-900">Selected Account Details</h2>
-                {selectedAccount && (canRecordPartial || canManageFees) && (
+                {selectedAccount && (canRecordPayment || canManageFees) && (
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
@@ -1230,14 +1239,16 @@ export default function FeesManagementPage() {
                   </div>
 
                   <div className="flex flex-wrap border-b border-gray-200 mb-6 gap-2">
-                    <button onClick={() => setActiveTab('recordPayment')} className={`px-4 py-2 font-medium text-sm border-b-2 ${activeTab === 'recordPayment' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>Record Payment</button>
-                    <button onClick={() => setActiveTab('restructure')} className={`px-4 py-2 font-medium text-sm border-b-2 ${activeTab === 'restructure' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>Restructure</button>
-                    <button onClick={() => setActiveTab('installments')} className={`px-4 py-2 font-medium text-sm border-b-2 ${activeTab === 'installments' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>Installments</button>
-                    <button onClick={() => setActiveTab('payments')} className={`px-4 py-2 font-medium text-sm border-b-2 ${activeTab === 'payments' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>Payments</button>
-                    <button onClick={() => setActiveTab('adjustments')} className={`px-4 py-2 font-medium text-sm border-b-2 ${activeTab === 'adjustments' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>Adjustments</button>
+                    {canRecordPayment && (
+                      <button onClick={() => setActiveTab('recordPayment')} className={`px-4 py-2 font-medium text-sm border-b-2 ${shownTab === 'recordPayment' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>Record Payment</button>
+                    )}
+                    <button onClick={() => setActiveTab('restructure')} className={`px-4 py-2 font-medium text-sm border-b-2 ${shownTab === 'restructure' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>Restructure</button>
+                    <button onClick={() => setActiveTab('installments')} className={`px-4 py-2 font-medium text-sm border-b-2 ${shownTab === 'installments' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>Installments</button>
+                    <button onClick={() => setActiveTab('payments')} className={`px-4 py-2 font-medium text-sm border-b-2 ${shownTab === 'payments' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>Payments</button>
+                    <button onClick={() => setActiveTab('adjustments')} className={`px-4 py-2 font-medium text-sm border-b-2 ${shownTab === 'adjustments' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>Adjustments</button>
                   </div>
 
-                  {activeTab === 'recordPayment' && (
+                  {shownTab === 'recordPayment' && (
                   <div>
                     <h3 className="font-semibold text-gray-900 mb-4 hidden">Record Payment</h3>
                     <form className="space-y-3" onSubmit={(e) => handlePaymentSubmit(e, false)}>
@@ -1262,13 +1273,13 @@ export default function FeesManagementPage() {
                       <input value={paymentForm.reference} onChange={(e) => setPaymentForm((p) => ({ ...p, reference: e.target.value }))} placeholder="Reference" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-slate-50" />
                       <textarea value={paymentForm.notes} onChange={(e) => setPaymentForm((p) => ({ ...p, notes: e.target.value }))} placeholder="Payment notes" className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-slate-50 min-h-20" />
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <button type="submit" disabled={saving || !canRecordPartial} className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold disabled:opacity-50">
+                        <button type="submit" disabled={saving || !canRecordPayment} className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold disabled:opacity-50">
                           <Receipt size={16} />
                           Save Payment
                         </button>
                         <button
                           type="button"
-                          disabled={saving || !canRecordPartial}
+                          disabled={saving || !canRecordPayment}
                           onClick={(e) => handlePaymentSubmit(e, true)}
                           className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold shadow-md disabled:opacity-50"
                         >
@@ -1280,7 +1291,7 @@ export default function FeesManagementPage() {
                   </div>
 
                   )}
-                  {activeTab === 'restructure' && (
+                  {shownTab === 'restructure' && (
                   <div>
                     <h3 className="font-semibold text-gray-900 mb-4 hidden">Restructure Plan</h3>
                     <form className="space-y-3" onSubmit={handleRestructureSubmit}>
@@ -1313,7 +1324,7 @@ export default function FeesManagementPage() {
                   </div>
 
                   )}
-                  {activeTab === 'installments' && (
+                  {shownTab === 'installments' && (
                   <div>
                     <h3 className="font-semibold text-gray-900 mb-4 hidden">Installments</h3>
                     <div className="space-y-2">
@@ -1349,7 +1360,7 @@ export default function FeesManagementPage() {
                   </div>
 
                   )}
-                  {activeTab === 'payments' && (
+                  {shownTab === 'payments' && (
                   <div>
                     <h3 className="font-semibold text-gray-900 mb-4 hidden">Payments</h3>
                     <div className="space-y-2">
@@ -1419,7 +1430,7 @@ export default function FeesManagementPage() {
                   </div>
 
                   )}
-                  {activeTab === 'adjustments' && (
+                  {shownTab === 'adjustments' && (
                   <div>
                     <h3 className="font-semibold text-gray-900 mb-4 hidden">Adjustments</h3>
                     <div className="space-y-2">
