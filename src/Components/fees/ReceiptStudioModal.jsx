@@ -75,6 +75,18 @@ const createEmptyLineItem = (sacCode = '999293', title = 'Course Tuition Fee', a
   amount: String(round2(amount).toFixed(2)),
 });
 
+// What the server keeps as it is once a FLAG receipt is issued.
+const LOCKED_WHEN_ISSUED = [
+  'subtotal_amount', 'discount_amount', 'taxable_amount', 'total_amount', 'total_tax_amount',
+  'cgst_rate', 'cgst_amount', 'sgst_rate', 'sgst_amount', 'igst_rate', 'igst_amount', 'gst_rate',
+  'tax_mode', 'supply_type', 'line_items', 'amount_in_words', 'recipient_name', 'document_type',
+];
+
+// Judged on the saved receipt, not on edits still on screen. A proforma without a payment stays open.
+const isAmountLocked = (r) =>
+  Boolean(r.id) && r.company === 'FLAG' && ['ISSUED', 'REFUNDED'].includes(r.status) &&
+  (r.document_type !== 'PROFORMA' || Boolean(r.payment));
+
 export default function ReceiptStudioModal({
   isOpen,
   onClose,
@@ -109,6 +121,7 @@ export default function ReceiptStudioModal({
   const [manualFinancialOverride, setManualFinancialOverride] = useState(false);
   const [manualWordsOverride, setManualWordsOverride] = useState(false);
   const [manualLedgerOverride, setManualLedgerOverride] = useState(false);
+  const [amountLocked, setAmountLocked] = useState(false);
 
   // Email popover state
   const getCompanyDefaultEmailMessage = (c) => {
@@ -739,6 +752,7 @@ export default function ReceiptStudioModal({
         setManualFinancialOverride(false);
         setManualWordsOverride(false);
         setManualLedgerOverride(false);
+        setAmountLocked(false);
         setForm(recomputeFromItems(baseDraft, true));
       } catch (err) {
         console.error('Error initializing receipt studio:', err);
@@ -890,6 +904,7 @@ export default function ReceiptStudioModal({
     setManualFinancialOverride(hasCustomFinancials);
     setManualWordsOverride(hasCustomWords);
     setManualLedgerOverride(false);
+    setAmountLocked(isAmountLocked(hydrated));
     setForm(hydrated);
     setEmailForm((prev) => ({
       ...prev,
@@ -1416,6 +1431,7 @@ export default function ReceiptStudioModal({
         manual_ledger_override: manualLedgerOverride,
         gst_rate: form.gst_rate,
       };
+      if (amountLocked) LOCKED_WHEN_ISSUED.forEach((name) => delete payload[name]);
 
       const res = await fetch(url, {
         method,
@@ -1857,6 +1873,15 @@ export default function ReceiptStudioModal({
                     </div>
                   )}
 
+                  {amountLocked && !isReadOnly && (
+                    <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
+                      <Lock size={16} className="text-amber-600 shrink-0" />
+                      <span>
+                        The amount and recipient of an issued receipt cannot be changed. Void it and issue a new one instead.
+                      </span>
+                    </div>
+                  )}
+
                 {/* Document Type, Template & Status Bar */}
                 <div className="grid grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
                   <div>
@@ -1864,7 +1889,7 @@ export default function ReceiptStudioModal({
                       Document Type
                     </label>
                     <select
-                      disabled={isVoidLocked}
+                      disabled={isVoidLocked || amountLocked}
                       value={form.document_type}
                       onChange={(e) => {
                         const docType = e.target.value;
@@ -1940,7 +1965,7 @@ export default function ReceiptStudioModal({
                 {activeSection === 'source_recipient' && (
                   <div className="space-y-4">
                     {/* Smart Auto-Link Box */}
-                    <div className="p-4 rounded-2xl bg-indigo-50/60 border border-indigo-100 space-y-3">
+                    <fieldset disabled={amountLocked} className="min-w-0 p-4 rounded-2xl bg-indigo-50/60 border border-indigo-100 space-y-3">
                       <div className="flex items-center justify-between">
                         <div>
                           <h3 className="text-xs font-extrabold text-indigo-950 uppercase tracking-wider">
@@ -2101,7 +2126,7 @@ export default function ReceiptStudioModal({
                           </div>
                         </div>
                       )}
-                    </div>
+                    </fieldset>
 
                     {/* Recipient Override Fields */}
                     <div className="p-4 rounded-2xl border border-slate-200 space-y-3">
@@ -2127,10 +2152,11 @@ export default function ReceiptStudioModal({
                           </label>
                           <input
                             required
+                            readOnly={amountLocked}
                             value={form.recipient_name}
                             onChange={(e) => setForm({ ...form, recipient_name: e.target.value })}
                             placeholder="Student or Sponsor Name"
-                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
+                            className={`w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold ${amountLocked ? 'bg-slate-100 text-slate-500' : ''}`}
                           />
                         </div>
                         <div>
@@ -2292,9 +2318,9 @@ export default function ReceiptStudioModal({
 
                 {/* TAB 2: LINE ITEMS & TAX CALCULATOR */}
                 {activeSection === 'particulars_tax' && (
-                  <div className="space-y-4">
+                  <fieldset disabled={amountLocked} className="min-w-0 space-y-4">
                     {/* Quick Preset Bar */}
-                    {!isReadOnly && !isVoidLocked && (
+                    {!isReadOnly && !isVoidLocked && !amountLocked && (
                       <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-3 rounded-2xl border border-slate-200">
                         <div className="flex flex-wrap gap-1.5">
                           <button
@@ -2439,7 +2465,7 @@ export default function ReceiptStudioModal({
                             <span className="text-[11px] font-extrabold uppercase text-indigo-600">
                               Line Item #{idx + 1}
                             </span>
-                            {form.line_items.length > 1 && !isReadOnly && !isVoidLocked && (
+                            {form.line_items.length > 1 && !isReadOnly && !isVoidLocked && !amountLocked && (
                               <button
                                 type="button"
                                 onClick={() => handleRemoveLineItem(idx)}
@@ -2600,7 +2626,7 @@ export default function ReceiptStudioModal({
                         <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
                           Tax / GST Calculation Engine
                         </h3>
-                        {!isReadOnly && !isVoidLocked && (
+                        {!isReadOnly && !isVoidLocked && !amountLocked && (
                           <button
                             type="button"
                             onClick={() => setManualFinancialOverride((v) => !v)}
@@ -2764,7 +2790,7 @@ export default function ReceiptStudioModal({
                           <label className="text-[11px] font-bold text-slate-700">
                             Amount in Words (Indian Numbering System)
                           </label>
-                        {!isReadOnly && !isVoidLocked && (
+                        {!isReadOnly && !isVoidLocked && !amountLocked && (
                           <button
                             type="button"
                             onClick={() =>
@@ -2798,7 +2824,7 @@ export default function ReceiptStudioModal({
                         />
                       </div>
                     </div>
-                  </div>
+                  </fieldset>
                 )}
 
                 {/* TAB 3: PAYMENT & ACCOUNT LEDGER SNAPSHOT */}
@@ -2988,6 +3014,7 @@ export default function ReceiptStudioModal({
                           <input
                             type="number"
                             step="0.01"
+                            readOnly={amountLocked}
                             value={form.ledger_current_paid}
                             onChange={(e) => setForm({ ...form, ledger_current_paid: e.target.value })}
                             className="w-full px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/50 text-xs font-bold text-emerald-900"
