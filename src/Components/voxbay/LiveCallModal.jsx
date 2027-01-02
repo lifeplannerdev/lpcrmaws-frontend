@@ -415,24 +415,66 @@ export default function LiveCallModal() {
       } else {
         // 2. Existing Lead: Append to existing remarks in standard CRM format & Record Follow-up
         const leadId = activeCall.leadId;
-        const existingRemarks = existingLeadData?.remarks || '';
+
+        let lead = existingLeadData;
+        if (!lead) {
+          const leadRes = await authFetch(`${apiBaseUrl}/leads/${leadId}/`);
+          if (leadRes.ok) lead = await leadRes.json();
+          else if (leadRes.status !== 404) throw new Error('Could not load this lead. Please try again.');
+        }
+
+        // Not a lead this person can see: the server lets them save the outcome
+        // of their own call as a follow-up, and nothing else.
+        if (!lead) {
+          const now = new Date();
+          const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().split('T')[0];
+          const isNextStep = !isOutcomeCompleted && Boolean(formData.follow_up_date);
+          const res = await authFetch(`${apiBaseUrl}/followups/`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              lead: leadId,
+              call_uuid: activeCall.id,
+              phone_number: cleanPhoneDigits || activeCall.phone,
+              name: formData.name || activeCall.leadName,
+              follow_up_date: isNextStep ? formData.follow_up_date : today,
+              follow_up_time: isNextStep ? formData.follow_up_time || null : null,
+              followup_type: 'call',
+              status: isNextStep ? 'pending' : 'completed',
+              priority: (formData.priority || 'medium').toLowerCase(),
+              notes: formattedRemark || 'Call outcome saved via Live Call Dossier',
+              duration: activeCall.duration || 0,
+              recording_url: activeCall.recordingUrl || null,
+            }),
+          });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.error || err.detail || 'Could not save the call outcome');
+          }
+          window.dispatchEvent(new CustomEvent('refreshFollowups'));
+          toast.success('Call saved as a follow-up. This lead is with a colleague, so its details were not changed.');
+          closeCall(activeCall.id);
+          return;
+        }
+
+        const existingRemarks = lead.remarks || '';
         const updatedRemarks = existingRemarks && formattedRemark
           ? `${existingRemarks}\n\n${formattedRemark}`
           : (formattedRemark || existingRemarks);
 
         const updatedName = (formData.name && formData.name.trim()) 
           ? formData.name.trim() 
-          : (existingLeadData?.name || activeCall.leadName || 'Lead');
+          : (lead.name || activeCall.leadName || 'Lead');
 
         // Update Lead name/program/status/country/course/location/remarks
         const updatePayload = {
           name: updatedName,
-          status: formData.status || existingLeadData?.status,
-          priority: formData.priority || existingLeadData?.priority,
-          program: formData.program !== undefined ? formData.program : (existingLeadData?.program || ''),
-          interested_country: formData.interested_country !== undefined ? formData.interested_country : (existingLeadData?.interested_country || ''),
-          interested_course: formData.interested_course !== undefined ? formData.interested_course : (existingLeadData?.interested_course || ''),
-          location: formData.location !== undefined ? formData.location : (existingLeadData?.location || ''),
+          status: formData.status || lead.status,
+          priority: formData.priority || lead.priority,
+          program: formData.program !== undefined ? formData.program : (lead.program || ''),
+          interested_country: formData.interested_country !== undefined ? formData.interested_country : (lead.interested_country || ''),
+          interested_course: formData.interested_course !== undefined ? formData.interested_course : (lead.interested_course || ''),
+          location: formData.location !== undefined ? formData.location : (lead.location || ''),
         };
         if (formData.source) {
           updatePayload.source = formData.source;
@@ -490,7 +532,7 @@ export default function LiveCallModal() {
               lead: leadId,
               call_uuid: activeCall.id,
               phone_number: cleanPhoneDigits || activeCall.phone,
-              name: existingLeadData?.name || activeCall.leadName,
+              name: lead.name || activeCall.leadName,
               follow_up_date: formData.follow_up_date,
               follow_up_time: formData.follow_up_time || null,
               followup_type: 'call',
@@ -515,7 +557,7 @@ export default function LiveCallModal() {
             interested_country: updatePayload.interested_country,
             interested_course: updatePayload.interested_course,
             location: updatePayload.location,
-            source: updatePayload.source || existingLeadData?.source,
+            source: updatePayload.source || lead.source,
           } 
         }));
         window.dispatchEvent(new CustomEvent('refreshLeads'));
