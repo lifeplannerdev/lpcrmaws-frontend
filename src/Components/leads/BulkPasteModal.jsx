@@ -25,6 +25,8 @@ export default function BulkPasteModal({ isOpen, onClose, onSuccess, authFetch }
   const [availableUsers, setAvailableUsers] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [skipped, setSkipped] = useState([]);   // rows the server would not save
+  const [savedNote, setSavedNote] = useState(''); // set when only some rows were saved
 
   useEffect(() => {
     if (isOpen) {
@@ -32,6 +34,8 @@ export default function BulkPasteModal({ isOpen, onClose, onSuccess, authFetch }
       setRows([]);
       setAssigneeId('');
       setError('');
+      setSkipped([]);
+      setSavedNote('');
     }
   }, [isOpen]);
 
@@ -167,6 +171,7 @@ export default function BulkPasteModal({ isOpen, onClose, onSuccess, authFetch }
 
     setLoading(true);
     setError('');
+    setSkipped([]);
     try {
       const response = await authFetch(`${import.meta.env.VITE_API_BASE_URL}/leads/bulk-paste/`, {
         method: 'POST',
@@ -176,17 +181,32 @@ export default function BulkPasteModal({ isOpen, onClose, onSuccess, authFetch }
           leads: rows
         })
       });
+      const data = await response.json().catch(() => ({}));
+      const refused = data.skipped || [];
       if (!response.ok) {
-        const errData = await response.json();
-        throw new Error(errData.error || 'Failed to submit leads.');
+        setSkipped(refused);
+        throw new Error(data.error || data.detail || 'Failed to submit leads.');
       }
-      onSuccess();
-      onClose();
+      if (refused.length === 0) {
+        onSuccess();
+        onClose();
+        return;
+      }
+      // Keep only the skipped rows, so they can be corrected and sent again
+      setRows(refused.map(s => rows[s.row - 1]));
+      setSkipped(refused.map((s, i) => ({ ...s, row: i + 1 })));
+      setSavedNote(data.message);
     } catch (err) {
       setError(err.message || 'Failed to submit leads.');
     } finally {
       setLoading(false);
     }
+  };
+
+  // Closing after a partial save still refreshes the list with what was saved
+  const handleClose = () => {
+    if (savedNote) onSuccess();
+    onClose();
   };
 
   const getRoleDisplayName = (role) => {
@@ -221,7 +241,7 @@ export default function BulkPasteModal({ isOpen, onClose, onSuccess, authFetch }
             <Upload className="w-5 h-5 text-indigo-500" />
             Bulk Paste Leads
           </h2>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-500">
+          <button onClick={handleClose} className="text-gray-400 hover:text-gray-500">
             <X className="w-6 h-6" />
           </button>
         </div>
@@ -249,6 +269,17 @@ export default function BulkPasteModal({ isOpen, onClose, onSuccess, authFetch }
             <div className="p-3 bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 rounded-lg flex items-center gap-2 text-sm">
               <AlertCircle className="w-4 h-4" />
               {error}
+            </div>
+          )}
+
+          {(savedNote || skipped.length > 0) && (
+            <div className="p-3 bg-amber-50 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 rounded-lg text-sm" role="status">
+              {savedNote && <p className="font-medium">{savedNote}</p>}
+              <ul className="max-h-32 overflow-auto">
+                {skipped.map(s => (
+                  <li key={s.row}>{`Row ${s.row} (${s.phone}): ${s.reason}`}</li>
+                ))}
+              </ul>
             </div>
           )}
 
@@ -288,7 +319,7 @@ export default function BulkPasteModal({ isOpen, onClose, onSuccess, authFetch }
           
           <div className="flex gap-3">
             <button
-              onClick={onClose}
+              onClick={handleClose}
               className="px-4 py-2 text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 dark:bg-gray-800 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700 transition-colors"
             >
               Cancel

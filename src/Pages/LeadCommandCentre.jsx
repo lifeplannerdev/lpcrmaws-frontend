@@ -589,34 +589,45 @@ export default function LeadCommandCentre() {
     }
   }, [authLoading, accessToken, fetchKpiStats]);
 
+  // ── List filters ───────────────────────────────────────────────────────────
+  // The list, the export and "all matching" transfer/close must send the same
+  // filters: the server refuses when its count differs from the one shown.
+  const listFilters = useMemo(() => {
+    const params = {};
+    if (debouncedSearch)         params.search = debouncedSearch;
+    if (filterStatus !== 'all')  params.status = filterStatus.toUpperCase();
+    if (filterPriority !== 'all') params.priority = filterPriority.toUpperCase();
+    if (filterSource !== 'all')  params.source = filterSource;
+    if (filterDateFrom)          params.created_at__gte = filterDateFrom;
+    if (filterDateTo)            params.created_at__lte = filterDateTo;
+    if (filterFollowUpDate)      params.followup_date = filterFollowUpDate;
+    if (filterCompany)           params.company = filterCompany;
+    if (filterOverdue)           params.overdue = 'true';
+    if (filterHasPending)        params.has_pending_followup = 'true';
+
+    // Staff status
+    if (filterStaff !== 'all') {
+      params.assigned_to = filterStaff;
+    } else if (filterEmpStatus !== 'all') {
+      params.employee_status = filterEmpStatus;
+    }
+
+    // Active Pipeline Only (active staff minus closed/converted/lost)
+    if (filterActivePipeline) {
+      params.active_pipeline_only = 'true';
+    }
+    return params;
+  }, [
+    debouncedSearch, filterStatus, filterPriority, filterSource, filterStaff,
+    filterEmpStatus, filterActivePipeline, filterOverdue, filterHasPending,
+    filterDateFrom, filterDateTo, filterFollowUpDate, filterCompany,
+  ]);
+
   // ── Fetch leads ────────────────────────────────────────────────────────────
   const fetchLeads = useCallback(async (signal = null) => {
     setLoading(true);
     try {
-      const params = { page, page_size: PAGE_SIZE, include_all: 'true' };
-
-      if (debouncedSearch)         params.search = debouncedSearch;
-      if (filterStatus !== 'all')  params.status = filterStatus.toUpperCase();
-      if (filterPriority !== 'all') params.priority = filterPriority.toUpperCase();
-      if (filterSource !== 'all')  params.source = filterSource;
-      if (filterDateFrom)          params.created_at__gte = filterDateFrom;
-      if (filterDateTo)            params.created_at__lte = filterDateTo;
-      if (filterFollowUpDate)      params.followup_date = filterFollowUpDate;
-      if (filterCompany)           params.company = filterCompany;
-      if (filterOverdue)           params.overdue = 'true';
-      if (filterHasPending)        params.has_pending_followup = 'true';
-
-      // Staff status
-      if (filterStaff !== 'all') {
-        params.assigned_to = filterStaff;
-      } else if (filterEmpStatus !== 'all') {
-        params.employee_status = filterEmpStatus;
-      }
-
-      // Active Pipeline Only (active staff minus closed/converted/lost)
-      if (filterActivePipeline) {
-        params.active_pipeline_only = 'true';
-      }
+      const params = { page, page_size: PAGE_SIZE, include_all: 'true', ...listFilters };
 
       const res = await authFetch(`${API_BASE_URL}/leads/?${new URLSearchParams(params)}`, {}, signal);
       if (signal?.aborted) return;
@@ -636,12 +647,7 @@ export default function LeadCommandCentre() {
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [
-    authFetch, page, debouncedSearch,
-    filterStatus, filterPriority, filterSource, filterStaff,
-    filterEmpStatus, filterActivePipeline,
-    filterOverdue, filterHasPending, filterDateFrom, filterDateTo, filterFollowUpDate, filterCompany,
-  ]);
+  }, [authFetch, page, listFilters]);
 
   useEffect(() => {
     if (authLoading || !accessToken) return;
@@ -676,19 +682,14 @@ export default function LeadCommandCentre() {
 
   const clearSelection = () => { setSelectedIds(new Set()); setSelectAllMatching(false); };
 
-  // ── Active filter object helper (used for bulk assign & bulk close) ─────────
-  const currentFiltersObj = useMemo(() => ({
-    employee_status: filterEmpStatus,
-    active_pipeline_only: filterActivePipeline,
-    assigned_to: filterStaff,
-    status: filterStatus,
-    priority: filterPriority,
-    source: filterSource,
-    company: filterCompany,
-    created_at__gte: filterDateFrom,
-    created_at__lte: filterDateTo,
-    followup_date: filterFollowUpDate,
-  }), [filterEmpStatus, filterActivePipeline, filterStaff, filterStatus, filterPriority, filterSource, filterCompany, filterDateFrom, filterDateTo, filterFollowUpDate]);
+  // The server changed nothing because the leads no longer match what was confirmed
+  const handleStaleSelection = (message) => {
+    toast.error(message, { duration: 10000 });
+    clearSelection();
+    fetchKpiStats();
+    if (page === 1) fetchLeads();
+    else setPage(1);
+  };
 
   // ── Transfer logic ─────────────────────────────────────────────────────────
   const targetStaff = useMemo(() => activeStaff.find(s => String(s.id) === String(targetStaffId)), [activeStaff, targetStaffId]);
@@ -746,7 +747,8 @@ export default function LeadCommandCentre() {
         stagger_days: strategy === 'stagger' ? staggerDays : undefined,
         followup_type: fuType,
         followup_priority: fuPriority,
-        filters: currentFiltersObj,
+        filters: listFilters,
+        expected_count: selectAllMatching ? totalCount : undefined,
       };
 
       const res = await authFetch(`${API_BASE_URL}/leads/bulk-assign/`, {
@@ -757,6 +759,12 @@ export default function LeadCommandCentre() {
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
+        if (res.status === 409) {
+          setDrawerOpen(false);
+          setDrawerStep(1);
+          handleStaleSelection(err.error);
+          return;
+        }
         throw new Error(err.detail || err.error || 'Transfer failed');
       }
 
@@ -803,12 +811,14 @@ export default function LeadCommandCentre() {
     setClosing(true);
     try {
       const finalReason = closeReason === 'Other Reason' ? (customReason || 'Closed via Command Centre') : closeReason;
+      const allMatching = closeMode === 'filter' || selectAllMatching;
       const payload = {
-        lead_ids: closeMode === 'filter' ? 'all_matching' : (selectAllMatching ? 'all_matching' : Array.from(selectedIds)),
+        lead_ids: allMatching ? 'all_matching' : Array.from(selectedIds),
         reason: finalReason,
         remarks: closeRemarks,
         resolve_followups: resolveFollowups,
-        filters: currentFiltersObj,
+        filters: listFilters,
+        expected_count: allMatching ? totalCount : undefined,
       };
 
       const res = await authFetch(`${API_BASE_URL}/leads/bulk-close/`, {
@@ -819,6 +829,11 @@ export default function LeadCommandCentre() {
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
+        if (res.status === 409) {
+          setCloseModalOpen(false);
+          handleStaleSelection(err.error);
+          return;
+        }
         throw new Error(err.detail || err.error || 'Bulk close failed');
       }
 
@@ -910,32 +925,7 @@ export default function LeadCommandCentre() {
     );
 
     try {
-      const payload = {};
-
-      if (isSelectedMode) {
-        payload.lead_ids = Array.from(selectedIds);
-      } else {
-        if (debouncedSearch)         payload.search = debouncedSearch;
-        if (filterStatus !== 'all')  payload.status = filterStatus.toUpperCase();
-        if (filterPriority !== 'all') payload.priority = filterPriority.toUpperCase();
-        if (filterSource !== 'all')  payload.source = filterSource;
-        if (filterDateFrom)          payload.created_at__gte = filterDateFrom;
-        if (filterDateTo)            payload.created_at__lte = filterDateTo;
-        if (filterFollowUpDate)      payload.followup_date = filterFollowUpDate;
-        if (filterCompany)           payload.company = filterCompany;
-        if (filterOverdue)           payload.overdue = 'true';
-        if (filterHasPending)        payload.has_pending_followup = 'true';
-
-        if (filterStaff !== 'all') {
-          payload.assigned_to = filterStaff;
-        } else if (filterEmpStatus !== 'all') {
-          payload.employee_status = filterEmpStatus;
-        }
-
-        if (filterActivePipeline) {
-          payload.active_pipeline_only = 'true';
-        }
-      }
+      const payload = isSelectedMode ? { lead_ids: Array.from(selectedIds) } : listFilters;
 
       const res = await authFetch(`${API_BASE_URL}/leads/export/excel/`, {
         method: 'POST',
